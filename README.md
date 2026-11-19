@@ -1,6 +1,8 @@
 # Microsoft Fabric Commerce Analytics
 
-An end-to-end commerce analytics solution built with Microsoft Fabric, featuring a Fabric SQL Database, Copy Job ingestion, a Bronze-Silver-Gold Lakehouse architecture, validated PySpark transformations, a Direct Lake semantic model, Power BI reporting, a Fabric organizational app, and GitHub source control.
+An end-to-end commerce analytics solution built with Microsoft Fabric, featuring a Fabric SQL Database, Copy Job ingestion, a Bronze-Silver-Gold Lakehouse architecture, validated PySpark transformations, a Direct Lake semantic model, Power BI reporting, PBIR report automation through the Fabric REST API, a Fabric organizational app, and GitHub source control.
+
+![Commerce Sales Analytics report](docs/images/01-power-bi-report-key-insights.png)
 
 ## Solution overview
 
@@ -15,8 +17,49 @@ The implementation demonstrates a complete analytics lifecycle:
 5. dimensional modeling
 6. semantic modeling
 7. business reporting
-8. organizational application publishing
-9. Git-based version control
+8. PBIR report automation
+9. Pareto analysis with Power BI Visual Calculations
+10. organizational application publishing
+11. Git-based version control
+
+## Key report improvements
+
+The final `CommerceSalesReport` was redesigned through a Microsoft Fabric notebook using the Fabric REST API and PBIR report definitions.
+
+The implementation includes:
+
+- two grouped KPI sections: **Sales Performance** and **Business Coverage**
+- renamed KPI labels aligned with business terminology
+- two Pareto visuals with cumulative revenue percentages
+- three Top 3 revenue rankings using horizontal bar charts
+- exact visual alignment on a common report grid
+- validation of visual IDs, types, filters, fields, and positions before deployment
+- controlled report-definition updates with an in-memory rollback payload
+- no changes to the semantic model during report redesign
+
+### Sales Performance
+
+| KPI | Validated value |
+|---|---:|
+| Revenue | $708,690.07 |
+| Units Sold | 2,087 |
+| Orders | 32 |
+
+### Business Coverage
+
+| KPI | Validated value |
+|---|---:|
+| Customers | 32 |
+| Products | 142 |
+| Categories | 26 |
+
+### Analytical visuals
+
+- **Revenue Pareto by Product Category**
+- **Revenue Pareto by Product Color**
+- **Top 3 Customers by Revenue**
+- **Top 3 Products by Revenue**
+- **Top 3 Colors by Revenue**
 
 ## Components
 
@@ -27,13 +70,14 @@ The implementation demonstrates a complete analytics lifecycle:
 | Lakehouse | `CommerceLakehouse` | Stores Bronze, Silver, and Gold Delta tables |
 | Transformation notebook | `TransformAdventureWorks` | Transforms, validates, and persists analytical data |
 | Semantic model | `CommerceSemanticModel` | Exposes the Gold star schema through Direct Lake |
-| Power BI report | `CommerceSalesReport` | Presents commerce KPIs and analytical breakdowns |
+| Power BI report | `CommerceSalesReport` | Presents grouped KPIs, Pareto analysis, and revenue rankings |
+| Report automation notebook | `CommerceSalesReport_Designer` | Retrieves, validates, modifies, and deploys PBIR report definitions |
 | Organizational app | `Commerce Analytics App` | Publishes the report through a Fabric Org App |
 | Source control | GitHub integration | Versions supported Microsoft Fabric artifacts |
 
 ## Microsoft Fabric workspace
 
-The Microsoft Fabric workspace contains the complete analytics solution, including the source SQL database, Copy Job, Lakehouse, transformation notebook, Direct Lake semantic model, Power BI report, and organizational app.
+The Microsoft Fabric workspace contains the complete analytics solution, including the source SQL database, Copy Job, Lakehouse, transformation notebook, Direct Lake semantic model, Power BI report, report automation notebook, and organizational app.
 
 ![Microsoft Fabric workspace overview](docs/images/03-fabric-workspace-overview.png)
 
@@ -43,9 +87,7 @@ The project implements a medallion architecture with three logical data layers.
 
 ### Bronze layer
 
-The Bronze layer stores source-aligned AdventureWorks tables loaded by `LoadAdventureWorks`.
-
-The ingestion process includes the following source entities:
+The Bronze layer stores source-aligned AdventureWorks tables loaded by `LoadAdventureWorks`:
 
 - customers
 - products
@@ -59,8 +101,6 @@ Bronze tables preserve the source structure and provide the input for PySpark tr
 
 The Silver layer contains the validated `silver.sales` table.
 
-The grain is:
-
 > One row represents one sales-order detail line.
 
 The business key is:
@@ -72,9 +112,7 @@ sales_order_detail_id
 The Silver transformation:
 
 - joins sales-order details with order headers
-- adds customer attributes
-- adds product attributes
-- adds product-category attributes
+- adds customer, product, and category attributes
 - standardizes names and data types
 - calculates sales-line totals
 - validates required values
@@ -128,8 +166,11 @@ CommerceSemanticModel
         v
 CommerceSalesReport
         |
-        v
-Commerce Analytics App
+        +-----------------------------+
+        |                             |
+        v                             v
+CommerceSalesReport_Designer    Commerce Analytics App
+Fabric REST API + PBIR          Published audience experience
 ```
 
 ## Analytical model
@@ -157,9 +198,7 @@ The analytical model follows a star-schema design.
 
 ### Date dimension
 
-`gold.dim_date` contains a continuous date range covering order, due, and ship dates.
-
-The dimension includes:
+`gold.dim_date` contains a continuous date range covering order, due, and ship dates. It includes:
 
 - integer date key in `YYYYMMDD` format
 - full date
@@ -198,7 +237,7 @@ The Direct Lake semantic model includes:
 - an active order-date relationship
 - inactive due-date and ship-date relationships
 
-Filtering flows from the dimensions to the fact table.
+Filtering flows from dimensions to the fact table.
 
 ![Direct Lake semantic model](docs/images/02-direct-lake-semantic-model.png)
 
@@ -206,42 +245,26 @@ Filtering flows from the dimensions to the fact table.
 
 The `TransformAdventureWorks` notebook performs fail-fast validation before and after writing the Silver and Gold tables.
 
-The implemented checks include:
+Implemented checks include:
 
-- required source-table validation
-- required source-column validation
+- required source-table and source-column validation
 - source business-key validation
 - source-to-Silver row-count reconciliation
-- sales-line grain validation
-- duplicate-key detection
-- required-value validation
-- quantity validation
-- price validation
-- discount-range validation
-- negative-total validation
+- sales-line grain and duplicate-key validation
+- required-value, quantity, price, discount, and total checks
 - order, due, and ship date validation
 - independent recalculation of sales-line totals
-- expected Silver column validation
-- expected Silver data-type validation
-- persisted Silver row-count validation
-- persisted Silver schema validation
+- persisted Silver row-count and schema validation
 - dimension-key uniqueness validation
 - conflicting dimension-attribute detection
 - fact-table grain validation
-- customer relationship validation
-- product relationship validation
-- order-date relationship validation
-- due-date relationship validation
-- ship-date relationship validation
+- customer, product, and date relationship validation
 - persisted Gold table validation
-- Silver-to-Gold quantity reconciliation
-- Silver-to-Gold sales reconciliation
+- Silver-to-Gold quantity and sales reconciliation
 
-Target Delta tables are overwritten during sequential executions. This prevents duplicate records when the notebook is executed repeatedly with the same source data.
+Target Delta tables are overwritten during sequential executions, preventing duplicate records when the notebook is rerun with the same source data.
 
 ## Validated execution results
-
-The validated execution produced the following results:
 
 | Metric | Result |
 |---|---:|
@@ -260,45 +283,148 @@ The validated execution produced the following results:
 
 The validated sales data covers order activity dated `2025-06-01`. The date dimension extends through `2025-06-13` because it also covers due and ship dates.
 
-## Power BI report
+## Pareto analysis
 
-`CommerceSalesReport` uses the Direct Lake semantic model to present the following KPI cards:
+The report contains two Pareto visuals:
 
-1. Total Sales
-2. Total Quantity
-3. Total Orders
-4. Customers
-5. Products
-6. Product Categories
+- `Revenue Pareto by Product Category`
+- `Revenue Pareto by Product Color`
 
-The report also includes:
+Each Pareto chart combines descending revenue columns with a cumulative-percentage line on a secondary axis.
 
-- Sales by Product Category
-- Sales by Product Color
-- Top 3 Customers
-- Top 3 Products
-- Top 3 Colors
+The Visual Calculation follows this pattern:
 
-The report was reconciled against the validated Gold results:
+```DAX
+Pareto % =
+DIVIDE(
+    RUNNINGSUM(
+        [Total Sales],
+        ROWS,
+        ORDERBY([Total Sales], DESC)
+    ),
+    COLLAPSEALL(
+        [Total Sales],
+        ROWS
+    )
+)
+```
 
-| Report KPI | Validated value |
-|---|---:|
-| Total Sales | $708,690.07 |
-| Total Quantity | 2,087 |
-| Total Orders | 32 |
-| Customers | 32 |
-| Products | 142 |
-| Product Categories | 26 |
+The explicit descending order ensures that the cumulative line begins with the highest-revenue category and increases toward 100%.
 
-![Power BI report key insights](docs/images/01-power-bi-report-key-insights.png)
+## PBIR report automation
+
+A dedicated Fabric notebook retrieves and modifies the report definition through the Microsoft Fabric REST API.
+
+```text
+CommerceSalesReport
+        |
+        v
+Get Report Definition
+        |
+        v
+Decode InlineBase64 PBIR parts
+        |
+        v
+Inspect visual.json definitions
+        |
+        v
+Validate visual IDs, fields, filters, and positions
+        |
+        v
+Create modified in-memory definition
+        |
+        v
+Validate expected file changes
+        |
+        v
+Update Report Definition
+        |
+        v
+Poll the Fabric long-running operation
+        |
+        v
+Verify the saved report definition
+```
+
+### REST API operations
+
+```text
+POST /v1/workspaces/{workspaceId}/reports/{reportId}/getDefinition
+POST /v1/workspaces/{workspaceId}/reports/{reportId}/updateDefinition
+GET  /v1/operations/{operationId}
+GET  /v1/operations/{operationId}/result
+```
+
+Authentication is obtained without hardcoded secrets:
+
+```python
+notebookutils.credentials.getToken("pbi")
+```
+
+### Automated report changes
+
+The notebook automated the following improvements:
+
+- converted three donut charts into horizontal clustered bar charts
+- preserved all three visual-level Top N filters
+- aligned all report visuals to a common grid
+- standardized widths, heights, gaps, and external edges
+- cloned a validated Pareto visual structure
+- replaced the category field while preserving the cumulative calculation
+- grouped the KPI cards into two logical sections
+- renamed KPI labels and analytical visuals
+- preserved the semantic model, measures, and validated values
+
+### Deployment safeguards
+
+Before each update, the notebook:
+
+- confirms expected report-definition parts and visual IDs
+- verifies visual types and preserved Top N filters
+- compares original and modified definition paths
+- ensures only expected `visual.json` files changed
+- preserves positions when cloning visuals
+- checks for stale source-field references
+- verifies the `Pareto %` visual calculation
+- prepares an in-memory rollback request body
+- polls the Fabric operation until completion
+
+Example validation output:
+
+```text
+PARETO CLONE VALIDATION PASSED
+Changed visual definitions: 1
+Target: Sales by Product Color
+Position preserved: Yes
+Other visuals changed: No
+Rollback stored: rollback_request_body
+```
+
+## Why the automation matters
+
+Power BI reports are often maintained as manual presentation artifacts. This project demonstrates that a report can also be engineered as a structured, testable, and deployable asset:
+
+- PBIR JSON can be inspected programmatically
+- repetitive design changes can be automated
+- exact visual coordinates can be controlled
+- filters and calculation logic can be preserved
+- deployment can be blocked when unexpected files change
+- working visuals can be reused as validated templates
+- rollback payloads can be prepared before an update
 
 ## Fabric organizational app
 
 The report is published through `Commerce Analytics App`.
 
-The published application exposes the current report version and preserves the validated KPI values and analytical visuals.
+The application exposes the current report version with:
 
-Access is intentionally restricted for the portfolio implementation. No additional users or groups are required to reproduce the technical solution in a private development workspace.
+- validated KPI values
+- grouped KPI sections
+- Pareto analysis
+- Top 3 revenue rankings
+- the aligned final layout
+
+Access is intentionally restricted for this portfolio implementation.
 
 ## Repository structure
 
@@ -308,6 +434,7 @@ Access is intentionally restricted for the portfolio implementation. No addition
 ├── Commerce Analytics App.OrgApp/
 ├── CommerceLakehouse.Lakehouse/
 ├── CommerceSalesReport.Report/
+├── CommerceSalesReport_Designer.Notebook/
 ├── CommerceSemanticModel.SemanticModel/
 ├── LoadAdventureWorks.CopyJob/
 ├── TransformAdventureWorks.Notebook/
@@ -320,20 +447,19 @@ Access is intentionally restricted for the portfolio implementation. No addition
 └── README.md
 ```
 
+> If `CommerceSalesReport_Designer.Notebook/` is not synchronized to the repository, remove that line from the structure until the notebook is committed.
+
 ## Prerequisites
 
-Reproducing the project requires:
+- Microsoft Fabric tenant
+- active Fabric capacity or eligible Fabric trial capacity
+- permission to create a Fabric workspace and Fabric SQL Database
+- permission to create and execute Copy Jobs and notebooks
+- read and write permission for the Power BI report
+- GitHub repository available for Fabric Git integration
+- compatible AdventureWorks source data
 
-- a Microsoft Fabric tenant
-- an active Fabric capacity or eligible Fabric trial capacity
-- permission to create a Fabric workspace
-- permission to create a Fabric SQL Database
-- permission to create and execute Copy Jobs
-- ports
-- a GitHub repository available for Fabric Git integration
-- access to compatible AdventureWorks source data
-
-The SQL source data is not reconstructed solely by synchronizing the repository. The AdventureWorks source database must exist or be restored separately before running the ingestion process.
+The SQL source data is not reconstructed solely by synchronizing the repository. The source database must exist or be restored separately.
 
 ## Reproduce the project
 
@@ -343,52 +469,21 @@ Create a Microsoft Fabric workspace assigned to an active Fabric capacity.
 
 ### 2. Connect source control
 
-Connect the workspace to the repository and the `main` branch through Microsoft Fabric Git integration.
-
-Synchronize the supported Fabric items into the workspace.
+Connect the workspace to the repository and the `main` branch through Microsoft Fabric Git integration. Synchronize supported Fabric items.
 
 ### 3. Prepare the source database
 
-Create or restore `AdventureWorksSource`.
+Create or restore `AdventureWorksSource`. Confirm that the required source tables contain the columns expected by `TransformAdventureWorks`.
 
-Confirm that the required source tables contain the columns expected by `TransformAdventureWorks`, including product-category identifiers.
+### 4. Configure and run ingestion
 
-### 4. Configure the Copy Job
+Open `LoadAdventureWorks` and verify the source connection, destination Lakehouse, Bronze target schema, table mappings, and authentication. Run the Copy Job and reconcile read and written row counts.
 
-Open `LoadAdventureWorks` and verify:
+### 5. Run transformations
 
-- source connection
-- destination Lakehouse
-- Bronze target schema
-- table mappings
-- authentication
-- incremental-copy configuration, if applicable
+Attach `CommerceLakehouse` as the default Lakehouse for `TransformAdventureWorks`, then run the notebook.
 
-Connection credentials and environment-specific secrets are not stored in the repository and must be configured in the target Fabric environment.
-
-### 5. Run ingestion
-
-Run:
-
-```text
-LoadAdventureWorks
-```
-
-Confirm that all source-table copy activities succeed and that the read and written row counts reconcile.
-
-### 6. Run transformations
-
-Attach `CommerceLakehouse` as the default Lakehouse for the notebook.
-
-Run:
-
-```text
-TransformAdventureWorks
-```
-
-The notebook must complete without validation exceptions.
-
-Confirm that the following targets exist:
+Required targets:
 
 ```text
 silver.sales
@@ -399,59 +494,80 @@ gold.fact_sales
 gold.DAX
 ```
 
-### 7. Verify the semantic model
+### 6. Verify the semantic model
 
-Open `CommerceSemanticModel` and refresh the model metadata if required.
+Verify the product attributes, one-to-many cardinality, dimension-to-fact filter direction, active order-date relationship, and inactive due-date and ship-date relationships.
 
-Verify that:
+### 7. Verify report values
 
-- `dim_product` includes `product_category_id`
-- `dim_product` includes `product_category_name`
-- dimension-to-fact relationships use one-to-many cardinality
-- filter direction flows from dimensions to the fact table
-- the order-date relationship is active
-- due-date and ship-date relationships are inactive
-
-### 8. Verify the report
-
-Open `CommerceSalesReport` and confirm that the report values reconcile with the validated Gold results.
-
-Expected results for the documented dataset are:
+Expected values:
 
 ```text
-Total Sales: $708,690.07
-Total Quantity: 2,087
-Total Orders: 32
+Revenue: $708,690.07
+Units Sold: 2,087
+Orders: 32
 Customers: 32
 Products: 142
-Product Categories: 26
+Categories: 26
 ```
 
-### 9. Publish the application
+### 8. Run report-definition automation
 
-Publish or update `Commerce Analytics App`.
+Open `CommerceSalesReport_Designer` and verify that the notebook:
 
-Open the published application in the audience view and verify that the current report layout and KPI values are visible.
+1. retrieves the report definition
+2. decodes PBIR parts
+3. identifies intended visuals
+4. creates an in-memory modified definition
+5. validates changed paths and visual properties
+6. prepares a rollback request body
+7. uploads the complete definition
+8. polls the Fabric operation until success
 
-### 10. Verify Git synchronization
+The REST API notebook does not require a default Lakehouse because it operates on the report definition rather than Lakehouse data.
 
-Return to the Fabric workspace and confirm:
+### 9. Verify the final report
+
+Confirm the presence of:
+
+- `Sales Performance`
+- `Business Coverage`
+- `Revenue Pareto by Product Category`
+- `Revenue Pareto by Product Color`
+- `Top 3 Customers by Revenue`
+- `Top 3 Products by Revenue`
+- `Top 3 Colors by Revenue`
+
+Both Pareto lines must increase toward 100%.
+
+### 10. Publish and verify the app
+
+Publish or update `Commerce Analytics App`, open the audience view, and confirm the current report layout and KPI values.
+
+### 11. Verify Git synchronization
+
+Confirm:
 
 - no pending workspace changes
-- all supported artifacts show `Synced`
+- supported artifacts show `Synced`
 - the workspace is connected to the expected branch
+- the updated report image exists in `docs/images`
+- `README.md` describes the current report version
 
 ## Known limitations
 
 - The documented source dataset contains order activity for one order date: `2025-06-01`.
-- The dataset is sufficient for pipeline, modeling, validation, and reporting demonstrations, but it is not suitable for meaningful long-term trend analysis.
-- Copy Job credentials and other environment-specific connection settings are not stored in Git.
+- The dataset supports pipeline, modeling, validation, report-engineering, and automation demonstrations, but not meaningful long-term trend analysis.
+- Pareto visuals may require compact labels because of the number of categories.
+- Pareto calculations are stored inside individual visuals rather than as reusable semantic-model measures.
+- PBIR visual properties can change between Power BI schema versions.
+- Scripts must validate visual IDs and schema structures before being reused with another report.
+- Copy Job credentials and environment-specific connection settings are not stored in Git.
 - Fabric Git synchronization does not independently restore source data or credentials.
-- Sequential notebook reruns are idempotent through Delta-table overwrite operations.
-- Concurrent notebook executions are not explicitly controlled and should be avoided.
-- The Gold dimensions represent current-state attributes and do not implement slowly changing dimension history.
-- The portfolio implementation uses a restricted access model rather than a production audience configuration.
-- Deployment pipelines and automated CI/CD validation are outside the current project scope.
+- Concurrent transformation-notebook executions are not explicitly controlled and should be avoided.
+- Gold dimensions represent current-state attributes and do not implement slowly changing dimension history.
+- Deployment pipelines and automated CI/CD validation remain outside the current scope.
+- The in-memory rollback payload remains available only during the active notebook session unless explicitly persisted.
 
 ## Skills demonstrated
 
@@ -462,13 +578,24 @@ Return to the Fabric workspace and confirm:
 - Bronze-Silver-Gold medallion design
 - PySpark
 - Delta tables
-- schema validation
-- data-quality validation
+- schema and data-quality validation
 - dimensional modeling
 - star-schema design
 - Direct Lake
 - DAX
 - Power BI
+- Power BI Visual Calculations
+- Pareto analysis
+- Power BI Project format
+- PBIR JSON
+- Microsoft Fabric REST API
+- Python REST API automation
+- long-running operation polling
+- report-definition inspection
+- programmatic visual modification
+- report-layout automation
+- validation-driven deployment
+- rollback preparation
 - Fabric organizational apps
 - Git integration
 - GitHub source control
