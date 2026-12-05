@@ -3061,12 +3061,12 @@ TITLE_UPDATES = {
     "3fa42660eb73e4ebbbaa": "Top 3 Colors by Revenue",
 }
 KPI_NAMES = {
-    "dax.Total Sales": "Revenue",
-    "dax.Total Quantity": "Units Sold",
-    "dax.Total Orders": "Orders",
-    "dax.Customers": "Customers",
-    "Min(dim_product.product_name)": "Products",
-    "Min(dim_product.product_category_name)": "Categories",
+    "_Measures.Total Sales": "Revenue",
+    "_Measures.Total Quantity": "Units Sold",
+    "_Measures.Total Orders": "Orders",
+    "_Measures.Customers": "Customers",
+    "_Measures.Total Products": "Products",
+    "_Measures.Total Categories": "Categories",
 }
 
 

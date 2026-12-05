@@ -20,13 +20,13 @@
                 "Measure": {
                   "Expression": {
                     "SourceRef": {
-                      "Entity": "dax"
+                      "Entity": "_Measures"
                     }
                   },
                   "Property": "Total Sales"
                 }
               },
-              "queryRef": "dax.Total Sales",
+              "queryRef": "_Measures.Total Sales",
               "nativeQueryRef": "Revenue",
               "displayName": "Revenue"
             },
@@ -35,13 +35,13 @@
                 "Measure": {
                   "Expression": {
                     "SourceRef": {
-                      "Entity": "dax"
+                      "Entity": "_Measures"
                     }
                   },
                   "Property": "Total Quantity"
                 }
               },
-              "queryRef": "dax.Total Quantity",
+              "queryRef": "_Measures.Total Quantity",
               "nativeQueryRef": "Units Sold",
               "displayName": "Units Sold"
             },
@@ -50,13 +50,13 @@
                 "Measure": {
                   "Expression": {
                     "SourceRef": {
-                      "Entity": "dax"
+                      "Entity": "_Measures"
                     }
                   },
                   "Property": "Total Orders"
                 }
               },
-              "queryRef": "dax.Total Orders",
+              "queryRef": "_Measures.Total Orders",
               "nativeQueryRef": "Orders",
               "displayName": "Orders"
             }
@@ -70,7 +70,7 @@
               "Measure": {
                 "Expression": {
                   "SourceRef": {
-                    "Entity": "dax"
+                    "Entity": "_Measures"
                   }
                 },
                 "Property": "Total Sales"
@@ -102,7 +102,7 @@
             }
           },
           "selector": {
-            "metadata": "dax.Total Sales"
+            "metadata": "_Measures.Total Sales"
           }
         },
         {
@@ -123,7 +123,7 @@
             }
           },
           "selector": {
-            "metadata": "dax.Total Quantity"
+            "metadata": "_Measures.Total Quantity"
           }
         },
         {
@@ -137,7 +137,7 @@
             }
           },
           "selector": {
-            "metadata": "dax.Total Orders"
+            "metadata": "_Measures.Total Orders"
           }
         }
       ]

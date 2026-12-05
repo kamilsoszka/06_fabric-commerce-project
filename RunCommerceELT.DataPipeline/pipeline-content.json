@@ -1,0 +1,125 @@
+{
+  "properties": {
+    "activities": [
+      {
+        "type": "InvokeCopyJob",
+        "typeProperties": {
+          "copyJobId": "f2a58a27-6ffd-8467-434d-bce706d97273",
+          "workspaceId": "00000000-0000-0000-0000-000000000000"
+        },
+        "externalReferences": {
+          "connection": "0048a0dd-14e3-4594-8a31-3cc461bbf4ef"
+        },
+        "policy": {
+          "timeout": "0.02:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 30
+        },
+        "name": "Ingest_AdventureWorks",
+        "dependsOn": []
+      },
+      {
+        "type": "TridentNotebook",
+        "typeProperties": {
+          "notebookId": "3831f0c8-5538-b972-489c-da0b32c794a2",
+          "workspaceId": "00000000-0000-0000-0000-000000000000",
+          "parameters": {
+            "run_mode": {
+              "value": {
+                "value": "@pipeline().parameters.run_mode",
+                "type": "Expression"
+              },
+              "type": "string"
+            },
+            "execution_id": {
+              "value": {
+                "value": "@pipeline().RunId",
+                "type": "Expression"
+              },
+              "type": "string"
+            },
+            "drop_legacy_dax": {
+              "value": {
+                "value": "@pipeline().parameters.drop_legacy_dax",
+                "type": "Expression"
+              },
+              "type": "bool"
+            }
+          }
+        },
+        "policy": {
+          "timeout": "0.02:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 30
+        },
+        "name": "Transform_Lakehouse",
+        "dependsOn": [
+          {
+            "activity": "Ingest_AdventureWorks",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ]
+      },
+      {
+        "type": "PBISemanticModelRefresh",
+        "typeProperties": {
+          "method": "POST",
+          "groupId": "00000000-0000-0000-0000-000000000000",
+          "datasetId": "aad62c2e-9c5c-9bb6-4f16-eff11c381dc2",
+          "commitMode": "transactional",
+          "waitOnCompletion": true,
+          "operationType": "SemanticModelRefresh"
+        },
+        "externalReferences": {
+          "connection": "c5149b73-8636-4c15-854c-8d991364fbe7"
+        },
+        "policy": {
+          "timeout": "0.01:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 30
+        },
+        "name": "Refresh_SemanticModel",
+        "dependsOn": [
+          {
+            "activity": "Transform_Lakehouse",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ]
+      },
+      {
+        "type": "Fail",
+        "typeProperties": {
+          "message": {
+            "value": "@concat('Pipeline ', pipeline().Pipeline, ' failed during run ', pipeline().RunId)",
+            "type": "Expression"
+          },
+          "errorCode": "ELT_PIPELINE_FAILED"
+        },
+        "name": "Handle_Pipeline_Failure",
+        "dependsOn": [
+          {
+            "activity": "Refresh_SemanticModel",
+            "dependencyConditions": [
+              "Failed",
+              "Skipped"
+            ]
+          }
+        ]
+      }
+    ],
+    "parameters": {
+      "run_mode": {
+        "type": "string",
+        "defaultValue": "incremental"
+      },
+      "drop_legacy_dax": {
+        "type": "bool",
+        "defaultValue": false
+      }
+    }
+  }
+}

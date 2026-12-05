@@ -3,8 +3,8 @@ relationship 938d9f3e-1f3c-5348-9d15-87d3ef8e4d04
 	toColumn: dim_customer.customer_id
 
 relationship 2035c145-c40b-486e-f995-918d3893c076
-	fromColumn: fact_sales.product_id
-	toColumn: dim_product.product_id
+	fromColumn: fact_sales.product_sk
+	toColumn: dim_product.product_sk
 
 relationship b6ec33c2-c519-6543-baa6-9dad92e3976a
 	fromColumn: fact_sales.order_date_key

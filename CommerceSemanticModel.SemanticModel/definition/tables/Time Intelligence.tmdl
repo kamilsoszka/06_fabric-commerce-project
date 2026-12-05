@@ -1,0 +1,55 @@
+/// Reusable Time Intelligence calculation group operating over dim_date[full_date].
+table 'Time Intelligence'
+	lineageTag: 25ab4b79-b9e0-490b-842b-f8ad13a5e780
+
+	calculationGroup
+		precedence: 1
+
+		/// Base measure value in current filter context.
+		calculationItem Current = SELECTEDMEASURE()
+
+		/// Year-to-date cumulative value using dim_date[full_date].
+		calculationItem YTD = CALCULATE(SELECTEDMEASURE(), DATESYTD(dim_date[full_date]))
+
+		/// Prior-year value for the same period using dim_date[full_date].
+		calculationItem PY = CALCULATE(SELECTEDMEASURE(), SAMEPERIODLASTYEAR(dim_date[full_date]))
+
+		/// Absolute year-over-year variance (Current minus PY).
+		calculationItem YoY =
+				VAR _Current = SELECTEDMEASURE()
+				VAR _PY = CALCULATE(SELECTEDMEASURE(), SAMEPERIODLASTYEAR(dim_date[full_date]))
+				RETURN
+					IF(NOT ISBLANK(_PY), _Current - _PY)
+
+		/// Relative year-over-year percentage change ((Current - PY) / PY).
+		calculationItem 'YoY %' =
+				VAR _Current = SELECTEDMEASURE()
+				VAR _PY = CALCULATE(SELECTEDMEASURE(), SAMEPERIODLASTYEAR(dim_date[full_date]))
+				RETURN
+					DIVIDE(_Current - _PY, _PY)
+
+			formatStringDefinition = "0.00%;-0.00%;0.00%"
+
+	/// Time calculation selector (Current, YTD, PY, YoY, YoY %).
+	column 'Time Calculation'
+		dataType: string
+		lineageTag: 8c35ea0e-b988-4765-9cf7-711b8640dc45
+		summarizeBy: none
+		sourceColumn: Name
+		sortByColumn: Ordinal
+
+		annotation SummarizationSetBy = Automatic
+
+	column Ordinal
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: afbee557-cc9f-494d-a6fd-2cea025c7c51
+		summarizeBy: sum
+		sourceColumn: Ordinal
+
+		annotation SummarizationSetBy = Automatic
+
+	partition 'Time Intelligence' = calculationGroup
+		mode: import
+

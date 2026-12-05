@@ -1,7 +1,9 @@
+/// Order-line grain sales fact table sourced from gold.fact_sales.
 table fact_sales
 	lineageTag: 457ce9fe-0d2a-46ca-91d9-c6db8b35ace0
 	sourceLineageTag: [gold].[fact_sales]
 
+	/// Unique sales order line identifier.
 	column sales_order_detail_id
 		dataType: int64
 		isHidden
@@ -13,6 +15,7 @@ table fact_sales
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Sales order header identifier.
 	column sales_order_id
 		dataType: int64
 		isHidden
@@ -24,6 +27,7 @@ table fact_sales
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Foreign key to dim_date for order date (active relationship).
 	column order_date_key
 		dataType: int64
 		isHidden
@@ -35,6 +39,7 @@ table fact_sales
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Foreign key to dim_date for due date (inactive relationship).
 	column due_date_key
 		dataType: int64
 		isHidden
@@ -46,6 +51,7 @@ table fact_sales
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Foreign key to dim_date for ship date (inactive relationship).
 	column ship_date_key
 		dataType: int64
 		isHidden
@@ -57,6 +63,7 @@ table fact_sales
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Foreign key to dim_customer.
 	column customer_id
 		dataType: int64
 		isHidden
@@ -68,6 +75,7 @@ table fact_sales
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Natural product business key (kept for distinct product counts across SCD2 versions).
 	column product_id
 		dataType: int64
 		isHidden
@@ -79,6 +87,7 @@ table fact_sales
 
 		annotation SummarizationSetBy = Automatic
 
+	/// AdventureWorks order status code.
 	column order_status
 		dataType: int64
 		isHidden
@@ -90,6 +99,7 @@ table fact_sales
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Number of units ordered on the line.
 	column order_quantity
 		dataType: int64
 		isHidden
@@ -101,6 +111,7 @@ table fact_sales
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Selling price per unit before line discount.
 	column unit_price
 		dataType: decimal
 		isHidden
@@ -112,6 +123,7 @@ table fact_sales
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Fractional discount applied to the unit price.
 	column unit_price_discount
 		dataType: decimal
 		isHidden
@@ -123,14 +135,27 @@ table fact_sales
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Net line revenue in decimal(18,2) precision after discount.
 	column line_total
-		dataType: double
+		dataType: decimal
 		isHidden
 		formatString: $#,0.00;($#,0.00);$#,0.00
 		lineageTag: 82240067-db78-4281-804a-78f7aee7f875
 		sourceLineageTag: line_total
 		summarizeBy: none
 		sourceColumn: line_total
+
+		annotation SummarizationSetBy = Automatic
+
+	/// SCD Type 2 surrogate key referencing dim_product[product_sk].
+	column product_sk
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 0b6e4421-2f68-4523-836b-3d487f3268dc
+		sourceLineageTag: product_sk
+		summarizeBy: none
+		sourceColumn: product_sk
 
 		annotation SummarizationSetBy = Automatic
 

@@ -1,7 +1,9 @@
+/// Product SCD Type 2 dimension sourced from gold.dim_product.
 table dim_product
 	lineageTag: 35284719-bd51-4300-82e7-49f745dda646
 	sourceLineageTag: [gold].[dim_product]
 
+	/// Natural business identifier of the product from AdventureWorksLT.
 	column product_id
 		dataType: int64
 		isHidden
@@ -13,6 +15,7 @@ table dim_product
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Display name of the product.
 	column product_name
 		dataType: string
 		lineageTag: 66c330e8-753c-4471-9f17-4dc25c8a912c
@@ -22,6 +25,7 @@ table dim_product
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Unique SKU / product code.
 	column product_number
 		dataType: string
 		lineageTag: 209b9ee3-90f3-4715-a0a0-d9c774e7a513
@@ -31,6 +35,7 @@ table dim_product
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Product color ('Not Specified' when NULL in source).
 	column product_color
 		dataType: string
 		lineageTag: 6593f403-bc5d-490e-9518-0bba2d5499ef
@@ -40,8 +45,10 @@ table dim_product
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Numeric identifier of the product category.
 	column product_category_id
 		dataType: int64
+		isHidden
 		formatString: 0
 		lineageTag: b5fce31d-191d-4dc7-bea1-e1c4cb024957
 		sourceLineageTag: product_category_id
@@ -50,12 +57,85 @@ table dim_product
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Product category name.
 	column product_category_name
 		dataType: string
 		lineageTag: dbdcb340-3f9d-4480-8a30-dbb1276260e4
 		sourceLineageTag: product_category_name
 		summarizeBy: none
 		sourceColumn: product_category_name
+
+		annotation SummarizationSetBy = Automatic
+
+	/// SCD Type 2 surrogate key linking fact_sales to the historical version of a product.
+	column product_sk
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 1d2bdecf-f682-4327-a7ce-f27e750354af
+		sourceLineageTag: product_sk
+		summarizeBy: none
+		sourceColumn: product_sk
+
+		annotation SummarizationSetBy = Automatic
+
+	/// Standard manufacturing or acquisition cost per unit.
+	column standard_cost
+		dataType: decimal
+		formatString: $#,0.00;($#,0.00);$#,0.00
+		displayFolder: Pricing
+		lineageTag: bdbb5dfe-2873-4b28-ae6d-65f33354c2ff
+		sourceLineageTag: standard_cost
+		summarizeBy: none
+		sourceColumn: standard_cost
+
+		annotation SummarizationSetBy = Automatic
+
+	/// Catalog list price per unit.
+	column list_price
+		dataType: decimal
+		formatString: $#,0.00;($#,0.00);$#,0.00
+		displayFolder: Pricing
+		lineageTag: 424e3000-41be-4989-b311-ac85f3317f25
+		sourceLineageTag: list_price
+		summarizeBy: none
+		sourceColumn: list_price
+
+		annotation SummarizationSetBy = Automatic
+
+	/// SCD Type 2 version start timestamp.
+	column effective_from
+		dataType: dateTime
+		formatString: yyyy-MM-dd HH:mm:ss
+		displayFolder: SCD Type 2
+		lineageTag: eb0d2dd6-bed7-4584-be3d-26f4d7c23c65
+		sourceLineageTag: effective_from
+		summarizeBy: none
+		sourceColumn: effective_from
+
+		annotation SummarizationSetBy = Automatic
+
+	/// SCD Type 2 version end timestamp (9999-12-31 for current version).
+	column effective_to
+		dataType: dateTime
+		formatString: yyyy-MM-dd HH:mm:ss
+		displayFolder: SCD Type 2
+		lineageTag: 6a2145e1-c65a-4abb-842e-3a895d055578
+		sourceLineageTag: effective_to
+		summarizeBy: none
+		sourceColumn: effective_to
+
+		annotation SummarizationSetBy = Automatic
+
+	/// True for the currently active SCD Type 2 version of the product.
+	column is_current
+		dataType: boolean
+		formatString: """TRUE"";""TRUE"";""FALSE"""
+		displayFolder: SCD Type 2
+		lineageTag: 21bdaae0-62a5-4a94-a2ae-ef31de4c578c
+		sourceLineageTag: is_current
+		summarizeBy: none
+		sourceColumn: is_current
 
 		annotation SummarizationSetBy = Automatic
 

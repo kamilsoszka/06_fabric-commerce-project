@@ -1,7 +1,9 @@
+/// Customer dimension sourced from AdventureWorksLT gold.dim_customer.
 table dim_customer
 	lineageTag: 7c9113c6-f268-4f42-aa29-a732a4632ff6
 	sourceLineageTag: [gold].[dim_customer]
 
+	/// Surrogate/business identifier of the customer.
 	column customer_id
 		dataType: int64
 		isHidden
@@ -13,6 +15,7 @@ table dim_customer
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Full display name of the customer.
 	column customer_name
 		dataType: string
 		lineageTag: 5af47b86-8b6b-4e37-a683-16a8e3b2a369
@@ -22,6 +25,7 @@ table dim_customer
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Company or reseller account name associated with the customer.
 	column company_name
 		dataType: string
 		lineageTag: b1eb2201-5d08-4125-b2cf-7ee81fe156a3

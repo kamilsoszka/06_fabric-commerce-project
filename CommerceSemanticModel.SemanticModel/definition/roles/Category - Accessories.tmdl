@@ -1,0 +1,6 @@
+/// Static RLS role restricting visibility to bike accessories categories.
+role 'Category - Accessories'
+	modelPermission: read
+
+	tablePermission dim_product = dim_product[product_category_name] IN {"Bike Racks", "Bike Stands", "Bottles and Cages", "Cleaners", "Fenders"}
+

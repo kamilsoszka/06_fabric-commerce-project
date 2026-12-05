@@ -39,13 +39,13 @@
                 "Measure": {
                   "Expression": {
                     "SourceRef": {
-                      "Entity": "dax"
+                      "Entity": "_Measures"
                     }
                   },
                   "Property": "Total Sales"
                 }
               },
-              "queryRef": "dax.Total Sales",
+              "queryRef": "_Measures.Total Sales",
               "nativeQueryRef": "Total Sales"
             }
           ]
@@ -58,7 +58,7 @@
               "Measure": {
                 "Expression": {
                   "SourceRef": {
-                    "Entity": "dax"
+                    "Entity": "_Measures"
                   }
                 },
                 "Property": "Total Sales"
@@ -440,7 +440,7 @@
                       },
                       {
                         "Name": "d1",
-                        "Entity": "dax",
+                        "Entity": "_Measures",
                         "Type": 0
                       }
                     ],

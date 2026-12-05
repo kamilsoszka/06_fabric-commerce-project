@@ -20,1294 +20,639 @@
 # META   }
 # META }
 
+# PARAMETERS CELL ********************
+
+run_mode = "incremental"
+execution_id = ""
+max_quarantine_pct = 5.0
+vacuum_retention_hours = 168
+drop_legacy_dax = False
+
 # CELL ********************
 
+import json
+import uuid
+from datetime import datetime, timezone
+from delta.tables import DeltaTable
 from pyspark.sql import functions as F
-from pyspark.sql.types import (
-    DateType,
-    DecimalType,
-    IntegerType,
-    LongType,
-    StringType
-)
+from pyspark.sql.window import Window
 
+# Enable V-Order and optimized Delta writes for Direct Lake performance
+spark.conf.set("spark.sql.parquet.vorder.enabled", "true")
+spark.conf.set("spark.microsoft.delta.optimizeWrite.enabled", "true")
 
-# ============================================================
-# AdventureWorks Bronze-to-Silver-to-Gold Transformation
-#
-# Source:
-# - bronze.customer
-# - bronze.product
-# - bronze.product_category
-# - bronze.sales_order_header
-# - bronze.sales_order_detail
-#
-# Targets:
-# - silver.sales
-# - gold.dim_customer
-# - gold.dim_product
-# - gold.dim_date
-# - gold.fact_sales
-# - gold.DAX
-#
-# The script is idempotent for sequential executions.
-# Target Delta tables are replaced during every successful run.
-# ============================================================
+run_id = execution_id.strip() if isinstance(execution_id, str) and execution_id.strip() else str(uuid.uuid4())
+run_mode_norm = str(run_mode).strip().lower()
+if run_mode_norm not in ("incremental", "full"):
+    raise ValueError(f"Invalid run_mode='{run_mode}'. Expected 'incremental' or 'full'.")
 
+max_quarantine_pct_val = float(max_quarantine_pct)
+vacuum_hours_val = int(vacuum_retention_hours)
+drop_dax_flag = str(drop_legacy_dax).strip().lower() == "true"
 
-# ------------------------------------------------------------
-# 1. Utility functions
-# ------------------------------------------------------------
+for schema_name in ("meta", "silver", "gold"):
+    spark.sql(f"CREATE SCHEMA IF NOT EXISTS {schema_name}")
 
-def validate_required_columns(table_name, dataframe, required_columns):
-    actual_columns = set(dataframe.columns)
+dq_buffer = []
 
-    missing_columns = [
-        column_name
-        for column_name in required_columns
-        if column_name not in actual_columns
-    ]
+def log_dq(layer, table_name, rule_name, severity, total_rows, failed_rows, status, details=""):
+    dq_buffer.append((
+        run_id,
+        datetime.now(timezone.utc),
+        str(layer),
+        str(table_name),
+        str(rule_name),
+        str(severity),
+        int(total_rows),
+        int(failed_rows),
+        str(status),
+        str(details),
+    ))
 
-    if missing_columns:
-        raise ValueError(
-            f"{table_name} is missing required columns: "
-            f"{missing_columns}"
+def flush_dq_results():
+    if not dq_buffer:
+        return
+    schema_ddl = (
+        "run_id STRING, executed_at TIMESTAMP, layer STRING, table_name STRING, "
+        "rule_name STRING, severity STRING, total_rows BIGINT, failed_rows BIGINT, "
+        "status STRING, details STRING"
+    )
+    dq_df = spark.createDataFrame(dq_buffer, schema=schema_ddl)
+    dq_df.write.format("delta").mode("append").saveAsTable("meta.dq_results")
+    dq_buffer.clear()
+
+def table_exists(full_name):
+    return spark.catalog.tableExists(full_name)
+
+def get_watermark(source_table):
+    if run_mode_norm == "full" or not table_exists("meta.watermarks"):
+        return None
+    row = (
+        spark.table("meta.watermarks")
+        .filter(F.col("source_table") == source_table)
+        .select("watermark_ts")
+        .first()
+    )
+    return row["watermark_ts"] if row else None
+
+def upsert_watermarks(wm_rows):
+    if not wm_rows:
+        return
+    schema_ddl = "source_table STRING, watermark_ts TIMESTAMP, updated_at TIMESTAMP, run_id STRING"
+    now_ts = datetime.now(timezone.utc)
+    rows = [(tbl, wm, now_ts, run_id) for tbl, wm in wm_rows if wm is not None]
+    if not rows:
+        return
+    src_df = spark.createDataFrame(rows, schema=schema_ddl)
+    if not table_exists("meta.watermarks"):
+        src_df.write.format("delta").mode("overwrite").saveAsTable("meta.watermarks")
+    else:
+        (
+            DeltaTable.forName(spark, "meta.watermarks").alias("t")
+            .merge(src_df.alias("s"), "t.source_table = s.source_table")
+            .whenMatchedUpdateAll()
+            .whenNotMatchedInsertAll()
+            .execute()
         )
 
+def read_deduplicated_bronze(table_name, pk_col):
+    df = spark.table(table_name)
+    w = Window.partitionBy(pk_col).orderBy(F.col("ModifiedDate").desc_nulls_last())
+    return df.withColumn("_rn", F.row_number().over(w)).filter(F.col("_rn") == 1).drop("_rn")
 
-def validate_column_types(
-    table_name,
-    dataframe,
-    expected_column_types
-):
-    actual_types = {
-        field.name: field.dataType
-        for field in dataframe.schema.fields
+def fail_critical(layer, table_name, rule_name, total_rows, failed_rows, message):
+    log_dq(layer, table_name, rule_name, "CRITICAL", total_rows, failed_rows, "FAILED", message)
+    raise ValueError(f"[{layer}.{table_name}] {rule_name}: {message}")
+
+try:
+    # ------------------------------------------------------------
+    # 1. Read & validate Bronze sources
+    # ------------------------------------------------------------
+    required_bronze_cols = {
+        "bronze.customer": ["CustomerID", "FirstName", "LastName", "CompanyName", "ModifiedDate"],
+        "bronze.product": ["ProductID", "Name", "ProductNumber", "Color", "ProductCategoryID", "StandardCost", "ListPrice", "ModifiedDate"],
+        "bronze.product_category": ["ProductCategoryID", "Name", "ModifiedDate"],
+        "bronze.sales_order_header": ["SalesOrderID", "OrderDate", "DueDate", "ShipDate", "Status", "CustomerID", "ModifiedDate"],
+        "bronze.sales_order_detail": ["SalesOrderID", "SalesOrderDetailID", "OrderQty", "ProductID", "UnitPrice", "UnitPriceDiscount", "ModifiedDate"],
+    }
+    pk_map = {
+        "bronze.customer": "CustomerID",
+        "bronze.product": "ProductID",
+        "bronze.product_category": "ProductCategoryID",
+        "bronze.sales_order_header": "SalesOrderID",
+        "bronze.sales_order_detail": "SalesOrderDetailID",
     }
 
-    type_errors = {}
+    bronze_dfs = {}
+    bronze_max_wm = {}
 
-    for column_name, expected_type in expected_column_types.items():
-        actual_type = actual_types.get(column_name)
+    for tbl, req_cols in required_bronze_cols.items():
+        raw_df = spark.table(tbl)
+        missing = [c for c in req_cols if c not in raw_df.columns]
+        if missing:
+            fail_critical("bronze", tbl.split(".")[1], "required_columns", 0, len(missing), f"Missing columns: {missing}")
 
-        if actual_type is None:
-            type_errors[column_name] = {
-                "expected": str(expected_type),
-                "actual": "missing"
-            }
-        elif actual_type != expected_type:
-            type_errors[column_name] = {
-                "expected": str(expected_type),
-                "actual": str(actual_type)
-            }
+        dedup_df = read_deduplicated_bronze(tbl, pk_map[tbl]).cache()
+        cnt = dedup_df.count()
+        if cnt == 0:
+            fail_critical("bronze", tbl.split(".")[1], "non_empty_source", 0, 1, "Table is empty.")
 
-    if type_errors:
-        raise ValueError(
-            f"{table_name} contains unexpected column types: "
-            f"{type_errors}"
-        )
+        null_pk = dedup_df.filter(F.col(pk_map[tbl]).isNull()).count()
+        if null_pk > 0:
+            fail_critical("bronze", tbl.split(".")[1], "non_null_pk", cnt, null_pk, f"Null PKs found: {null_pk}")
 
+        log_dq("bronze", tbl.split(".")[1], "schema_and_pk_check", "CRITICAL", cnt, 0, "PASSED")
+        bronze_dfs[tbl] = dedup_df
+        bronze_max_wm[tbl] = dedup_df.agg(F.max("ModifiedDate")).first()[0]
 
-def validate_non_null_columns(
-    dataset_name,
-    dataframe,
-    required_columns
-):
-    null_summary = dataframe.agg(
-        *[
-            F.sum(
-                F.when(
-                    F.col(column_name).isNull(),
-                    1
-                ).otherwise(0)
-            ).alias(column_name)
-            for column_name in required_columns
-        ]
-    ).first().asDict()
+    customers = bronze_dfs["bronze.customer"]
+    products = bronze_dfs["bronze.product"]
+    categories = bronze_dfs["bronze.product_category"]
+    orders = bronze_dfs["bronze.sales_order_header"]
+    order_details = bronze_dfs["bronze.sales_order_detail"]
 
-    columns_with_nulls = {
-        column_name: null_count
-        for column_name, null_count in null_summary.items()
-        if null_count > 0
-    }
-
-    if columns_with_nulls:
-        raise ValueError(
-            f"{dataset_name} contains null values in required columns: "
-            f"{columns_with_nulls}"
-        )
-
-
-def validate_unique_key(
-    dataset_name,
-    dataframe,
-    key_column
-):
-    row_count = dataframe.count()
-
-    distinct_key_count = (
-        dataframe
-        .select(key_column)
-        .distinct()
-        .count()
-    )
-
-    null_key_count = (
-        dataframe
-        .filter(F.col(key_column).isNull())
-        .count()
-    )
-
-    if null_key_count > 0:
-        raise ValueError(
-            f"{dataset_name} contains {null_key_count} null values "
-            f"in key column {key_column}."
-        )
-
-    if row_count != distinct_key_count:
-        duplicated_keys = (
-            dataframe
-            .groupBy(key_column)
-            .count()
-            .filter(F.col("count") > 1)
-        )
-
-        display(duplicated_keys)
-
-        raise ValueError(
-            f"{dataset_name} contains duplicated keys: "
-            f"rows={row_count}, "
-            f"distinct_keys={distinct_key_count}"
-        )
-
-
-def validate_dimension_attribute_consistency(
-    dataset_name,
-    dataframe,
-    key_column,
-    attribute_columns
-):
-    distinct_versions = (
-        dataframe
+    # ------------------------------------------------------------
+    # 2. Gold Dimensions: dim_customer (MERGE) & dim_product (SCD2)
+    # ------------------------------------------------------------
+    dim_customer_src = (
+        customers
         .select(
-            key_column,
-            F.struct(
-                *[
-                    F.col(column_name)
-                    for column_name in attribute_columns
-                ]
-            ).alias("attribute_version")
+            F.col("CustomerID").cast("bigint").alias("customer_id"),
+            F.trim(F.concat_ws(" ", F.col("FirstName"), F.col("LastName"))).cast("string").alias("customer_name"),
+            F.col("CompanyName").cast("string").alias("company_name"),
         )
-        .distinct()
-        .groupBy(key_column)
-        .agg(
-            F.count("*").alias("attribute_version_count")
-        )
-        .filter(F.col("attribute_version_count") > 1)
     )
-
-    conflicting_key_count = distinct_versions.count()
-
-    if conflicting_key_count > 0:
-        display(distinct_versions)
-
-        raise ValueError(
-            f"{dataset_name} contains {conflicting_key_count} keys "
-            f"with conflicting attribute versions."
-        )
-
-
-def validate_persisted_table(
-    table_name,
-    expected_dataframe,
-    expected_columns
-):
-    persisted_dataframe = spark.table(table_name)
-
-    expected_count = expected_dataframe.count()
-    actual_count = persisted_dataframe.count()
-
-    if expected_count != actual_count:
-        raise ValueError(
-            f"Persisted row-count validation failed for {table_name}: "
-            f"expected={expected_count}, actual={actual_count}"
-        )
-
-    actual_columns = persisted_dataframe.columns
-
-    if actual_columns != expected_columns:
-        raise ValueError(
-            f"Persisted schema validation failed for {table_name}: "
-            f"expected={expected_columns}, actual={actual_columns}"
-        )
-
-    return persisted_dataframe
-
-
-# ------------------------------------------------------------
-# 2. Read Bronze source tables
-# ------------------------------------------------------------
-
-customers = spark.table("bronze.customer")
-products = spark.table("bronze.product")
-categories = spark.table("bronze.product_category")
-orders = spark.table("bronze.sales_order_header")
-order_details = spark.table("bronze.sales_order_detail")
-
-
-# ------------------------------------------------------------
-# 3. Validate Bronze source schemas
-# ------------------------------------------------------------
-
-required_source_columns = {
-    "bronze.customer": [
-        "CustomerID",
-        "FirstName",
-        "LastName",
-        "CompanyName"
-    ],
-    "bronze.product": [
-        "ProductID",
-        "Name",
-        "ProductNumber",
-        "Color",
-        "ProductCategoryID"
-    ],
-    "bronze.product_category": [
-        "ProductCategoryID",
-        "Name"
-    ],
-    "bronze.sales_order_header": [
-        "SalesOrderID",
-        "OrderDate",
-        "DueDate",
-        "ShipDate",
-        "Status",
-        "CustomerID"
-    ],
-    "bronze.sales_order_detail": [
-        "SalesOrderID",
-        "SalesOrderDetailID",
-        "OrderQty",
-        "ProductID",
-        "UnitPrice",
-        "UnitPriceDiscount"
-    ]
-}
-
-source_dataframes = {
-    "bronze.customer": customers,
-    "bronze.product": products,
-    "bronze.product_category": categories,
-    "bronze.sales_order_header": orders,
-    "bronze.sales_order_detail": order_details
-}
-
-for table_name, required_columns in required_source_columns.items():
-    validate_required_columns(
-        table_name,
-        source_dataframes[table_name],
-        required_columns
-    )
-
-print("Bronze source-schema validation passed.")
-
-
-# ------------------------------------------------------------
-# 4. Validate Bronze business keys
-# ------------------------------------------------------------
-
-validate_unique_key(
-    "bronze.customer",
-    customers,
-    "CustomerID"
-)
-
-validate_unique_key(
-    "bronze.product",
-    products,
-    "ProductID"
-)
-
-validate_unique_key(
-    "bronze.product_category",
-    categories,
-    "ProductCategoryID"
-)
-
-validate_unique_key(
-    "bronze.sales_order_header",
-    orders,
-    "SalesOrderID"
-)
-
-validate_unique_key(
-    "bronze.sales_order_detail",
-    order_details,
-    "SalesOrderDetailID"
-)
-
-print("Bronze business-key validation passed.")
-
-
-# ------------------------------------------------------------
-# 5. Build the Silver sales dataset
-#
-# Grain:
-# One row represents one sales order detail line.
-#
-# Business key:
-# sales_order_detail_id
-# ------------------------------------------------------------
-
-sales = (
-    order_details.alias("d")
-    .join(
-        orders.alias("h"),
-        F.col("d.SalesOrderID") == F.col("h.SalesOrderID"),
-        "inner"
-    )
-    .join(
-        products.alias("p"),
-        F.col("d.ProductID") == F.col("p.ProductID"),
-        "left"
-    )
-    .join(
-        categories.alias("pc"),
-        F.col("p.ProductCategoryID")
-        == F.col("pc.ProductCategoryID"),
-        "left"
-    )
-    .join(
-        customers.alias("c"),
-        F.col("h.CustomerID") == F.col("c.CustomerID"),
-        "left"
-    )
-    .select(
-        F.col("h.SalesOrderID")
-        .cast("long")
-        .alias("sales_order_id"),
-
-        F.col("d.SalesOrderDetailID")
-        .cast("long")
-        .alias("sales_order_detail_id"),
-
-        F.to_date(F.col("h.OrderDate"))
-        .alias("order_date"),
-
-        F.to_date(F.col("h.DueDate"))
-        .alias("due_date"),
-
-        F.to_date(F.col("h.ShipDate"))
-        .alias("ship_date"),
-
-        F.col("h.Status")
-        .cast("integer")
-        .alias("order_status"),
-
-        F.col("h.CustomerID")
-        .cast("long")
-        .alias("customer_id"),
-
-        F.trim(
-            F.concat_ws(
-                " ",
-                F.col("c.FirstName"),
-                F.col("c.LastName")
-            )
-        ).alias("customer_name"),
-
-        F.col("c.CompanyName")
-        .cast("string")
-        .alias("company_name"),
-
-        F.col("d.ProductID")
-        .cast("long")
-        .alias("product_id"),
-
-        F.col("p.Name")
-        .cast("string")
-        .alias("product_name"),
-
-        F.col("p.ProductNumber")
-        .cast("string")
-        .alias("product_number"),
-
-        F.col("p.Color")
-        .cast("string")
-        .alias("product_color"),
-
-        F.col("p.ProductCategoryID")
-        .cast("long")
-        .alias("product_category_id"),
-
-        F.col("pc.Name")
-        .cast("string")
-        .alias("product_category_name"),
-
-        F.col("d.OrderQty")
-        .cast("integer")
-        .alias("order_quantity"),
-
-        F.col("d.UnitPrice")
-        .cast("decimal(18,4)")
-        .alias("unit_price"),
-
-        F.col("d.UnitPriceDiscount")
-        .cast("decimal(18,4)")
-        .alias("unit_price_discount"),
-
+    if not table_exists("gold.dim_customer"):
+        dim_customer_src.write.format("delta").mode("overwrite").saveAsTable("gold.dim_customer")
+    else:
         (
-            F.col("d.OrderQty")
-            * F.col("d.UnitPrice")
-            * (
-                F.lit(1)
-                - F.col("d.UnitPriceDiscount")
+            DeltaTable.forName(spark, "gold.dim_customer").alias("t")
+            .merge(dim_customer_src.alias("s"), "t.customer_id = s.customer_id")
+            .whenMatchedUpdate(
+                condition="coalesce(t.customer_name, '') != coalesce(s.customer_name, '') OR coalesce(t.company_name, '') != coalesce(s.company_name, '')",
+                set={"customer_name": "s.customer_name", "company_name": "s.company_name"},
             )
+            .whenNotMatchedInsertAll()
+            .execute()
         )
-        .cast("decimal(18,2)")
-        .alias("line_total")
-    )
-)
+    log_dq("gold", "dim_customer", "dimension_merge", "CRITICAL", dim_customer_src.count(), 0, "PASSED")
 
-
-# ------------------------------------------------------------
-# 6. Validate the Silver row count and grain
-# ------------------------------------------------------------
-
-source_detail_count = order_details.count()
-silver_source_count = sales.count()
-
-if source_detail_count != silver_source_count:
-    raise ValueError(
-        "Silver row-count validation failed: "
-        f"bronze.sales_order_detail={source_detail_count}, "
-        f"transformed={silver_source_count}"
-    )
-
-validate_unique_key(
-    "silver.sales candidate",
-    sales,
-    "sales_order_detail_id"
-)
-
-
-# ------------------------------------------------------------
-# 7. Validate required Silver values
-# ------------------------------------------------------------
-
-required_silver_columns = [
-    "sales_order_id",
-    "sales_order_detail_id",
-    "order_date",
-    "customer_id",
-    "customer_name",
-    "product_id",
-    "product_name",
-    "product_number",
-    "product_category_id",
-    "product_category_name",
-    "order_quantity",
-    "unit_price",
-    "unit_price_discount",
-    "line_total"
-]
-
-validate_non_null_columns(
-    "silver.sales candidate",
-    sales,
-    required_silver_columns
-)
-
-
-# ------------------------------------------------------------
-# 8. Validate Silver business rules
-# ------------------------------------------------------------
-
-business_rule_summary = (
-    sales
-    .agg(
-        F.sum(
-            F.when(
-                F.col("order_quantity") <= 0,
-                1
-            ).otherwise(0)
-        ).alias("invalid_quantity"),
-
-        F.sum(
-            F.when(
-                F.col("unit_price") < 0,
-                1
-            ).otherwise(0)
-        ).alias("invalid_price"),
-
-        F.sum(
-            F.when(
-                (F.col("unit_price_discount") < 0)
-                | (F.col("unit_price_discount") > 1),
-                1
-            ).otherwise(0)
-        ).alias("invalid_discount"),
-
-        F.sum(
-            F.when(
-                F.col("line_total") < 0,
-                1
-            ).otherwise(0)
-        ).alias("invalid_line_total"),
-
-        F.sum(
-            F.when(
-                F.col("due_date") < F.col("order_date"),
-                1
-            ).otherwise(0)
-        ).alias("invalid_due_date"),
-
-        F.sum(
-            F.when(
-                F.col("ship_date") < F.col("order_date"),
-                1
-            ).otherwise(0)
-        ).alias("invalid_ship_date")
-    )
-    .first()
-    .asDict()
-)
-
-detected_business_rule_errors = {
-    rule_name: error_count
-    for rule_name, error_count in business_rule_summary.items()
-    if error_count > 0
-}
-
-if detected_business_rule_errors:
-    raise ValueError(
-        "Silver business-rule validation failed: "
-        f"{detected_business_rule_errors}"
-    )
-
-
-# ------------------------------------------------------------
-# 9. Validate Silver line-total calculations
-# ------------------------------------------------------------
-
-incorrect_calculations = (
-    sales
-    .withColumn(
-        "recalculated_line_total",
-        (
-            F.col("order_quantity")
-            * F.col("unit_price")
-            * (
-                F.lit(1)
-                - F.col("unit_price_discount")
-            )
-        ).cast("decimal(18,2)")
-    )
-    .withColumn(
-        "calculation_difference",
-        F.abs(
-            F.col("line_total")
-            - F.col("recalculated_line_total")
+    # SCD Type 2 for gold.dim_product
+    dim_product_incoming = (
+        products.alias("p")
+        .join(categories.alias("pc"), F.col("p.ProductCategoryID") == F.col("pc.ProductCategoryID"), "left")
+        .select(
+            F.col("p.ProductID").cast("bigint").alias("product_id"),
+            F.col("p.Name").cast("string").alias("product_name"),
+            F.col("p.ProductNumber").cast("string").alias("product_number"),
+            F.col("p.Color").cast("string").alias("product_color"),
+            F.col("p.ProductCategoryID").cast("bigint").alias("product_category_id"),
+            F.col("pc.Name").cast("string").alias("product_category_name"),
+            F.col("p.StandardCost").cast("decimal(18,4)").alias("standard_cost"),
+            F.col("p.ListPrice").cast("decimal(18,4)").alias("list_price"),
+            F.greatest(F.col("p.ModifiedDate"), F.coalesce(F.col("pc.ModifiedDate"), F.col("p.ModifiedDate"))).alias("source_modified_at"),
         )
-    )
-    .filter(
-        F.col("calculation_difference")
-        > F.lit(0.01)
-    )
-)
-
-incorrect_calculation_count = incorrect_calculations.count()
-
-if incorrect_calculation_count > 0:
-    display(
-        incorrect_calculations.select(
-            "sales_order_detail_id",
-            "order_quantity",
-            "unit_price",
-            "unit_price_discount",
-            "line_total",
-            "recalculated_line_total",
-            "calculation_difference"
+        .withColumn(
+            "attribute_hash",
+            F.sha2(
+                F.concat_ws(
+                    "||",
+                    F.coalesce(F.col("product_name"), F.lit("")),
+                    F.coalesce(F.col("product_number"), F.lit("")),
+                    F.coalesce(F.col("product_color"), F.lit("")),
+                    F.coalesce(F.col("product_category_id").cast("string"), F.lit("")),
+                    F.coalesce(F.col("product_category_name"), F.lit("")),
+                    F.coalesce(F.col("standard_cost").cast("string"), F.lit("")),
+                    F.coalesce(F.col("list_price").cast("string"), F.lit("")),
+                ),
+                256,
+            ),
         )
     )
 
-    raise ValueError(
-        "Silver line-total calculation validation failed: "
-        f"{incorrect_calculation_count} incorrect rows found."
+    scd2_init_needed = (
+        not table_exists("gold.dim_product")
+        or "product_sk" not in spark.table("gold.dim_product").columns
+        or run_mode_norm == "full"
     )
 
-
-# ------------------------------------------------------------
-# 10. Validate the Silver schema
-# ------------------------------------------------------------
-
-expected_silver_columns = [
-    "sales_order_id",
-    "sales_order_detail_id",
-    "order_date",
-    "due_date",
-    "ship_date",
-    "order_status",
-    "customer_id",
-    "customer_name",
-    "company_name",
-    "product_id",
-    "product_name",
-    "product_number",
-    "product_color",
-    "product_category_id",
-    "product_category_name",
-    "order_quantity",
-    "unit_price",
-    "unit_price_discount",
-    "line_total"
-]
-
-if sales.columns != expected_silver_columns:
-    raise ValueError(
-        "Silver column-order validation failed: "
-        f"expected={expected_silver_columns}, "
-        f"actual={sales.columns}"
-    )
-
-expected_silver_types = {
-    "sales_order_id": LongType(),
-    "sales_order_detail_id": LongType(),
-    "order_date": DateType(),
-    "due_date": DateType(),
-    "ship_date": DateType(),
-    "order_status": IntegerType(),
-    "customer_id": LongType(),
-    "customer_name": StringType(),
-    "company_name": StringType(),
-    "product_id": LongType(),
-    "product_name": StringType(),
-    "product_number": StringType(),
-    "product_color": StringType(),
-    "product_category_id": LongType(),
-    "product_category_name": StringType(),
-    "order_quantity": IntegerType(),
-    "unit_price": DecimalType(18, 4),
-    "unit_price_discount": DecimalType(18, 4),
-    "line_total": DecimalType(18, 2)
-}
-
-validate_column_types(
-    "silver.sales candidate",
-    sales,
-    expected_silver_types
-)
-
-
-# ------------------------------------------------------------
-# 11. Write and validate Silver
-# ------------------------------------------------------------
-
-spark.sql("CREATE SCHEMA IF NOT EXISTS silver")
-
-(
-    sales.write
-    .format("delta")
-    .mode("overwrite")
-    .option("overwriteSchema", "true")
-    .saveAsTable("silver.sales")
-)
-
-silver_sales = validate_persisted_table(
-    "silver.sales",
-    sales,
-    expected_silver_columns
-)
-
-validate_column_types(
-    "silver.sales",
-    silver_sales,
-    expected_silver_types
-)
-
-print("Silver layer completed successfully.")
-
-
-# ------------------------------------------------------------
-# 12. Validate dimension attribute consistency
-# ------------------------------------------------------------
-
-validate_dimension_attribute_consistency(
-    "Customer dimension source",
-    silver_sales,
-    "customer_id",
-    [
-        "customer_name",
-        "company_name"
-    ]
-)
-
-validate_dimension_attribute_consistency(
-    "Product dimension source",
-    silver_sales,
-    "product_id",
-    [
-        "product_name",
-        "product_number",
-        "product_color",
-        "product_category_id",
-        "product_category_name"
-    ]
-)
-
-
-# ------------------------------------------------------------
-# 13. Build the customer dimension
-# ------------------------------------------------------------
-
-dim_customer = (
-    silver_sales
-    .select(
-        F.col("customer_id").cast("long"),
-        F.col("customer_name").cast("string"),
-        F.col("company_name").cast("string")
-    )
-    .dropDuplicates(["customer_id"])
-)
-
-
-# ------------------------------------------------------------
-# 14. Build the product dimension
-# ------------------------------------------------------------
-
-dim_product = (
-    silver_sales
-    .select(
-        F.col("product_id").cast("long"),
-        F.col("product_name").cast("string"),
-        F.col("product_number").cast("string"),
-        F.col("product_color").cast("string"),
-        F.col("product_category_id").cast("long"),
-        F.col("product_category_name").cast("string")
-    )
-    .dropDuplicates(["product_id"])
-)
-
-
-# ------------------------------------------------------------
-# 15. Build the date dimension
-# ------------------------------------------------------------
-
-date_boundaries = (
-    silver_sales
-    .select(
-        F.least(
-            F.col("order_date"),
-            F.col("due_date"),
-            F.coalesce(
-                F.col("ship_date"),
-                F.col("due_date")
+    if scd2_init_needed:
+        w_sk = Window.orderBy("product_id")
+        dim_product_init = (
+            dim_product_incoming
+            .withColumn("product_sk", F.row_number().over(w_sk).cast("bigint"))
+            .withColumn("effective_from", F.to_timestamp(F.lit("1900-01-01 00:00:00")))
+            .withColumn("effective_to", F.to_timestamp(F.lit("9999-12-31 23:59:59")))
+            .withColumn("is_current", F.lit(True))
+            .select(
+                "product_sk", "product_id", "product_name", "product_number", "product_color",
+                "product_category_id", "product_category_name", "standard_cost", "list_price",
+                "attribute_hash", "effective_from", "effective_to", "is_current",
             )
-        ).alias("minimum_date"),
+        )
+        dim_product_init.write.format("delta").mode("overwrite").option("overwriteSchema", "true").saveAsTable("gold.dim_product")
+        scd2_changes = dim_product_init.count()
+    else:
+        existing_dim = spark.table("gold.dim_product")
+        max_sk = existing_dim.agg(F.coalesce(F.max("product_sk"), F.lit(0))).first()[0]
+        current_dim = existing_dim.filter(F.col("is_current") == True).select("product_id", "attribute_hash", "effective_from")
 
-        F.greatest(
-            F.col("order_date"),
-            F.col("due_date"),
-            F.coalesce(
-                F.col("ship_date"),
-                F.col("order_date")
+        changes_df = (
+            dim_product_incoming.alias("s")
+            .join(current_dim.alias("t"), F.col("s.product_id") == F.col("t.product_id"), "left")
+            .filter(F.col("t.product_id").isNull() | (F.col("s.attribute_hash") != F.col("t.attribute_hash")))
+            .select(
+                "s.*",
+                F.when(
+                    F.col("t.product_id").isNull(),
+                    F.to_timestamp(F.lit("1900-01-01 00:00:00")),
+                ).otherwise(
+                    F.greatest(F.col("s.source_modified_at"), F.expr("t.effective_from + INTERVAL 1 SECOND"))
+                ).alias("new_effective_from"),
             )
-        ).alias("maximum_date")
-    )
-    .agg(
-        F.min("minimum_date").alias("minimum_date"),
-        F.max("maximum_date").alias("maximum_date")
-    )
-    .first()
-)
-
-minimum_date = date_boundaries["minimum_date"]
-maximum_date = date_boundaries["maximum_date"]
-
-if minimum_date is None or maximum_date is None:
-    raise ValueError(
-        "The date dimension cannot be created because "
-        "the Silver date range is empty."
-    )
-
-dim_date = (
-    spark.range(1)
-    .select(
-        F.explode(
-            F.sequence(
-                F.lit(minimum_date),
-                F.lit(maximum_date),
-                F.expr("INTERVAL 1 DAY")
+            .cache()
+        )
+        scd2_changes = changes_df.count()
+        if scd2_changes > 0:
+            # Close existing active versions for changed product_ids
+            (
+                DeltaTable.forName(spark, "gold.dim_product").alias("t")
+                .merge(changes_df.alias("s"), "t.product_id = s.product_id AND t.is_current = true")
+                .whenMatchedUpdate(
+                    condition="t.attribute_hash != s.attribute_hash",
+                    set={"effective_to": "s.new_effective_from", "is_current": "false"},
+                )
+                .execute()
             )
-        ).alias("full_date")
+            w_new = Window.orderBy("product_id")
+            new_versions = (
+                changes_df
+                .withColumn("product_sk", (F.lit(max_sk) + F.row_number().over(w_new)).cast("bigint"))
+                .withColumn("effective_from", F.col("new_effective_from"))
+                .withColumn("effective_to", F.to_timestamp(F.lit("9999-12-31 23:59:59")))
+                .withColumn("is_current", F.lit(True))
+                .select(
+                    "product_sk", "product_id", "product_name", "product_number", "product_color",
+                    "product_category_id", "product_category_name", "standard_cost", "list_price",
+                    "attribute_hash", "effective_from", "effective_to", "is_current",
+                )
+            )
+            new_versions.write.format("delta").mode("append").saveAsTable("gold.dim_product")
+
+    # Validate SCD2 invariants
+    persisted_dim_product = spark.table("gold.dim_product")
+    active_dups = persisted_dim_product.filter(F.col("is_current") == True).groupBy("product_id").count().filter(F.col("count") > 1).count()
+    if active_dups > 0:
+        fail_critical("gold", "dim_product", "scd2_single_active_row", persisted_dim_product.count(), active_dups, "Multiple active rows per product_id.")
+    sk_dups = persisted_dim_product.groupBy("product_sk").count().filter(F.col("count") > 1).count()
+    if sk_dups > 0:
+        fail_critical("gold", "dim_product", "unique_surrogate_key", persisted_dim_product.count(), sk_dups, "Duplicate product_sk found.")
+    log_dq("gold", "dim_product", "scd2_integrity", "CRITICAL", persisted_dim_product.count(), 0, "PASSED", f"changes={scd2_changes}")
+
+    # ------------------------------------------------------------
+    # 3. Incremental selection for Silver & Fact Sales
+    # ------------------------------------------------------------
+    silver_schema_upgrade = (
+        not table_exists("silver.sales")
+        or "row_hash" not in spark.table("silver.sales").columns
     )
-    .select(
-        F.date_format(
+    fact_schema_upgrade = (
+        not table_exists("gold.fact_sales")
+        or "product_sk" not in spark.table("gold.fact_sales").columns
+    )
+
+    wm_detail = get_watermark("bronze.sales_order_detail")
+    wm_header = get_watermark("bronze.sales_order_header")
+    wm_cust = get_watermark("bronze.customer")
+    wm_prod = get_watermark("bronze.product")
+    wm_cat = get_watermark("bronze.product_category")
+
+    full_silver_rebuild = (
+        run_mode_norm == "full"
+        or silver_schema_upgrade
+        or fact_schema_upgrade
+        or wm_detail is None
+        or wm_header is None
+    )
+
+    if full_silver_rebuild:
+        target_details = order_details
+    else:
+        changed_order_ids_from_detail = order_details.filter(F.col("ModifiedDate") > F.lit(wm_detail)).select("SalesOrderID")
+        changed_order_ids_from_header = orders.filter(F.col("ModifiedDate") > F.lit(wm_header)).select("SalesOrderID")
+        changed_cust_ids = customers.filter(F.col("ModifiedDate") > F.lit(wm_cust)).select("CustomerID") if wm_cust else customers.limit(0).select("CustomerID")
+        changed_prod_ids = products.filter(F.col("ModifiedDate") > F.lit(wm_prod)).select("ProductID") if wm_prod else products.limit(0).select("ProductID")
+        changed_cat_ids = categories.filter(F.col("ModifiedDate") > F.lit(wm_cat)).select("ProductCategoryID") if wm_cat else categories.limit(0).select("ProductCategoryID")
+
+        affected_orders = (
+            changed_order_ids_from_detail
+            .union(changed_order_ids_from_header)
+            .union(orders.join(changed_cust_ids, "CustomerID", "inner").select("SalesOrderID"))
+            .union(
+                order_details
+                .join(products.join(changed_cat_ids, "ProductCategoryID", "inner").select("ProductID").union(changed_prod_ids), "ProductID", "inner")
+                .select("SalesOrderID")
+            )
+            .distinct()
+        )
+        target_details = order_details.join(affected_orders, "SalesOrderID", "inner")
+
+    sales_candidate = (
+        target_details.alias("d")
+        .join(orders.alias("h"), F.col("d.SalesOrderID") == F.col("h.SalesOrderID"), "inner")
+        .join(products.alias("p"), F.col("d.ProductID") == F.col("p.ProductID"), "left")
+        .join(categories.alias("pc"), F.col("p.ProductCategoryID") == F.col("pc.ProductCategoryID"), "left")
+        .join(customers.alias("c"), F.col("h.CustomerID") == F.col("c.CustomerID"), "left")
+        .select(
+            F.col("h.SalesOrderID").cast("bigint").alias("sales_order_id"),
+            F.col("d.SalesOrderDetailID").cast("bigint").alias("sales_order_detail_id"),
+            F.to_date(F.col("h.OrderDate")).alias("order_date"),
+            F.to_date(F.col("h.DueDate")).alias("due_date"),
+            F.to_date(F.col("h.ShipDate")).alias("ship_date"),
+            F.col("h.Status").cast("integer").alias("order_status"),
+            F.col("h.CustomerID").cast("bigint").alias("customer_id"),
+            F.trim(F.concat_ws(" ", F.col("c.FirstName"), F.col("c.LastName"))).cast("string").alias("customer_name"),
+            F.col("c.CompanyName").cast("string").alias("company_name"),
+            F.col("d.ProductID").cast("bigint").alias("product_id"),
+            F.col("p.Name").cast("string").alias("product_name"),
+            F.col("p.ProductNumber").cast("string").alias("product_number"),
+            F.col("p.Color").cast("string").alias("product_color"),
+            F.col("p.ProductCategoryID").cast("bigint").alias("product_category_id"),
+            F.col("pc.Name").cast("string").alias("product_category_name"),
+            F.col("d.OrderQty").cast("integer").alias("order_quantity"),
+            F.col("d.UnitPrice").cast("decimal(18,4)").alias("unit_price"),
+            F.col("d.UnitPriceDiscount").cast("decimal(18,4)").alias("unit_price_discount"),
+            (F.col("d.OrderQty") * F.col("d.UnitPrice") * (F.lit(1) - F.col("d.UnitPriceDiscount"))).cast("decimal(18,2)").alias("line_total"),
+            F.greatest(
+                F.col("d.ModifiedDate"),
+                F.col("h.ModifiedDate"),
+                F.coalesce(F.col("p.ModifiedDate"), F.col("d.ModifiedDate")),
+                F.coalesce(F.col("c.ModifiedDate"), F.col("d.ModifiedDate")),
+            ).alias("source_modified_at"),
+        )
+        .withColumn(
+            "row_hash",
+            F.sha2(
+                F.concat_ws(
+                    "||",
+                    F.col("sales_order_id").cast("string"),
+                    F.col("order_date").cast("string"),
+                    F.coalesce(F.col("due_date").cast("string"), F.lit("")),
+                    F.coalesce(F.col("ship_date").cast("string"), F.lit("")),
+                    F.col("order_status").cast("string"),
+                    F.col("customer_id").cast("string"),
+                    F.coalesce(F.col("customer_name"), F.lit("")),
+                    F.col("product_id").cast("string"),
+                    F.coalesce(F.col("product_name"), F.lit("")),
+                    F.col("order_quantity").cast("string"),
+                    F.col("unit_price").cast("string"),
+                    F.col("unit_price_discount").cast("string"),
+                    F.col("line_total").cast("string"),
+                ),
+                256,
+            ),
+        )
+        .cache()
+    )
+
+    candidate_count = sales_candidate.count()
+    quarantined_count = 0
+    merged_silver_count = 0
+    valid_silver = None
+
+    if candidate_count > 0:
+        # --------------------------------------------------------
+        # 4. Row-level Data Quality & Quarantine
+        # --------------------------------------------------------
+        dup_w = Window.partitionBy("sales_order_detail_id")
+        evaluated = (
+            sales_candidate
+            .withColumn("_pk_count", F.count("*").over(dup_w))
+            .withColumn("_recalc_total", (F.col("order_quantity") * F.col("unit_price") * (F.lit(1) - F.col("unit_price_discount"))).cast("decimal(18,2)"))
+            .withColumn(
+                "dq_errors",
+                F.array_compact(
+                    F.array(
+                        F.when(F.col("sales_order_detail_id").isNull() | F.col("sales_order_id").isNull(), F.lit("missing_order_keys")),
+                        F.when(F.col("_pk_count") > 1, F.lit("duplicate_sales_order_detail_id")),
+                        F.when(F.col("order_date").isNull(), F.lit("missing_order_date")),
+                        F.when(F.col("customer_id").isNull() | F.col("customer_name").isNull() | (F.length(F.trim(F.col("customer_name"))) == 0), F.lit("missing_customer")),
+                        F.when(F.col("product_id").isNull() | F.col("product_name").isNull() | F.col("product_number").isNull(), F.lit("missing_product")),
+                        F.when(F.col("product_category_id").isNull() | F.col("product_category_name").isNull(), F.lit("missing_category")),
+                        F.when(F.col("order_quantity").isNull() | (F.col("order_quantity") <= 0), F.lit("invalid_quantity")),
+                        F.when(F.col("unit_price").isNull() | (F.col("unit_price") < 0), F.lit("invalid_unit_price")),
+                        F.when(F.col("unit_price_discount").isNull() | (F.col("unit_price_discount") < 0) | (F.col("unit_price_discount") > 1), F.lit("invalid_discount")),
+                        F.when(F.col("line_total").isNull() | (F.col("line_total") < 0), F.lit("invalid_line_total")),
+                        F.when(F.col("due_date") < F.col("order_date"), F.lit("due_date_before_order_date")),
+                        F.when(F.col("ship_date") < F.col("order_date"), F.lit("ship_date_before_order_date")),
+                        F.when(F.abs(F.col("line_total") - F.col("_recalc_total")) > F.lit(0.01), F.lit("line_total_mismatch")),
+                    )
+                ),
+            )
+            .cache()
+        )
+
+        quarantine_df = (
+            evaluated
+            .filter(F.size(F.col("dq_errors")) > 0)
+            .drop("_pk_count", "_recalc_total")
+            .withColumn("dq_error_reason", F.concat_ws("; ", F.col("dq_errors")))
+            .withColumn("quarantined_at", F.current_timestamp())
+            .withColumn("run_id", F.lit(run_id))
+            .drop("dq_errors")
+        )
+        quarantined_count = quarantine_df.count()
+        if quarantined_count > 0:
+            quarantine_df.write.format("delta").mode("append").saveAsTable("silver.sales_quarantine")
+
+        quarantine_pct = (quarantined_count / candidate_count) * 100.0
+        log_dq(
+            "silver",
+            "sales",
+            "row_level_business_rules",
+            "QUARANTINE",
+            candidate_count,
+            quarantined_count,
+            "QUARANTINED" if quarantined_count > 0 else "PASSED",
+            f"quarantine_pct={quarantine_pct:.2f}%",
+        )
+
+        if quarantine_pct > max_quarantine_pct_val:
+            fail_critical(
+                "silver",
+                "sales",
+                "max_quarantine_threshold",
+                candidate_count,
+                quarantined_count,
+                f"Quarantine rate {quarantine_pct:.2f}% exceeds threshold {max_quarantine_pct_val:.2f}%.",
+            )
+
+        valid_silver = (
+            evaluated
+            .filter(F.size(F.col("dq_errors")) == 0)
+            .drop("_pk_count", "_recalc_total", "dq_errors")
+            .cache()
+        )
+        merged_silver_count = valid_silver.count()
+
+        if full_silver_rebuild:
+            valid_silver.write.format("delta").mode("overwrite").option("overwriteSchema", "true").saveAsTable("silver.sales")
+        else:
+            (
+                DeltaTable.forName(spark, "silver.sales").alias("t")
+                .merge(valid_silver.alias("s"), "t.sales_order_detail_id = s.sales_order_detail_id")
+                .whenMatchedUpdate(condition="t.row_hash != s.row_hash", set={c: f"s.{c}" for c in valid_silver.columns})
+                .whenNotMatchedInsertAll()
+                .execute()
+            )
+    else:
+        log_dq("silver", "sales", "incremental_batch", "QUARANTINE", 0, 0, "PASSED", "No new or modified rows since last watermark.")
+
+    persisted_silver = spark.table("silver.sales")
+
+    # ------------------------------------------------------------
+    # 5. Gold Date Dimension & Fact Sales (MERGE)
+    # ------------------------------------------------------------
+    date_bounds = (
+        persisted_silver
+        .select(
+            F.least(F.col("order_date"), F.col("due_date"), F.coalesce(F.col("ship_date"), F.col("due_date"))).alias("min_d"),
+            F.greatest(F.col("order_date"), F.col("due_date"), F.coalesce(F.col("ship_date"), F.col("order_date"))).alias("max_d"),
+        )
+        .agg(F.min("min_d").alias("min_d"), F.max("max_d").alias("max_d"))
+        .first()
+    )
+    if date_bounds["min_d"] is None or date_bounds["max_d"] is None:
+        fail_critical("gold", "dim_date", "date_range_check", 0, 1, "Silver sales date range is empty.")
+
+    dim_date_src = (
+        spark.range(1)
+        .select(F.explode(F.sequence(F.lit(date_bounds["min_d"]), F.lit(date_bounds["max_d"]), F.expr("INTERVAL 1 DAY"))).alias("full_date"))
+        .select(
+            F.date_format("full_date", "yyyyMMdd").cast("int").alias("date_key"),
             F.col("full_date"),
-            "yyyyMMdd"
-        ).cast("integer").alias("date_key"),
-
-        F.col("full_date"),
-
-        F.year("full_date").alias("year"),
-
-        F.quarter("full_date").alias("quarter_number"),
-
-        F.concat(
-            F.lit("Q"),
-            F.quarter("full_date")
-        ).alias("quarter_name"),
-
-        F.month("full_date").alias("month_number"),
-
-        F.date_format(
-            F.col("full_date"),
-            "MMMM"
-        ).alias("month_name"),
-
-        F.date_format(
-            F.col("full_date"),
-            "yyyy-MM"
-        ).alias("year_month"),
-
-        F.weekofyear("full_date").alias("week_of_year"),
-
-        F.dayofmonth("full_date").alias("day_of_month"),
-
-        F.dayofweek("full_date").alias("day_of_week_number"),
-
-        F.date_format(
-            F.col("full_date"),
-            "EEEE"
-        ).alias("day_of_week_name"),
-
-        F.when(
-            F.dayofweek("full_date").isin(1, 7),
-            F.lit(True)
+            F.year("full_date").alias("year"),
+            F.quarter("full_date").alias("quarter_number"),
+            F.concat(F.lit("Q"), F.quarter("full_date")).alias("quarter_name"),
+            F.month("full_date").alias("month_number"),
+            F.date_format("full_date", "MMMM").alias("month_name"),
+            F.date_format("full_date", "yyyy-MM").alias("year_month"),
+            F.weekofyear("full_date").alias("week_of_year"),
+            F.dayofmonth("full_date").alias("day_of_month"),
+            F.dayofweek("full_date").alias("day_of_week_number"),
+            F.date_format("full_date", "EEEE").alias("day_of_week_name"),
+            F.when(F.dayofweek("full_date").isin(1, 7), F.lit(True)).otherwise(F.lit(False)).alias("is_weekend"),
         )
-        .otherwise(F.lit(False))
-        .alias("is_weekend")
     )
-)
+    dim_date_src.write.format("delta").mode("overwrite").option("overwriteSchema", "true").saveAsTable("gold.dim_date")
 
-
-# ------------------------------------------------------------
-# 16. Build the sales fact table
-# ------------------------------------------------------------
-
-fact_sales = (
-    silver_sales
-    .select(
-        F.col("sales_order_detail_id")
-        .cast("long"),
-
-        F.col("sales_order_id")
-        .cast("long"),
-
-        F.date_format(
-            F.col("order_date"),
-            "yyyyMMdd"
-        ).cast("integer").alias("order_date_key"),
-
-        F.when(
-            F.col("due_date").isNotNull(),
-            F.date_format(
-                F.col("due_date"),
-                "yyyyMMdd"
-            ).cast("integer")
-        ).alias("due_date_key"),
-
-        F.when(
-            F.col("ship_date").isNotNull(),
-            F.date_format(
-                F.col("ship_date"),
-                "yyyyMMdd"
-            ).cast("integer")
-        ).alias("ship_date_key"),
-
-        F.col("customer_id")
-        .cast("long"),
-
-        F.col("product_id")
-        .cast("long"),
-
-        F.col("order_status")
-        .cast("integer"),
-
-        F.col("order_quantity")
-        .cast("integer"),
-
-        F.col("unit_price")
-        .cast("decimal(18,4)")
-        .alias("unit_price"),
-
-        F.col("unit_price_discount")
-        .cast("decimal(18,4)")
-        .alias("unit_price_discount"),
-
-        F.col("line_total")
-        .cast("decimal(18,2)")
-        .alias("line_total")
-    )
-)
-
-
-# ------------------------------------------------------------
-# 17. Validate Gold grains and relationships
-# ------------------------------------------------------------
-
-validate_unique_key(
-    "gold.dim_customer candidate",
-    dim_customer,
-    "customer_id"
-)
-
-validate_unique_key(
-    "gold.dim_product candidate",
-    dim_product,
-    "product_id"
-)
-
-validate_unique_key(
-    "gold.dim_date candidate",
-    dim_date,
-    "date_key"
-)
-
-validate_unique_key(
-    "gold.fact_sales candidate",
-    fact_sales,
-    "sales_order_detail_id"
-)
-
-if fact_sales.count() != silver_sales.count():
-    raise ValueError(
-        "Fact-table row-count validation failed: "
-        f"silver.sales={silver_sales.count()}, "
-        f"gold.fact_sales candidate={fact_sales.count()}"
-    )
-
-relationship_validations = [
-    (
-        "customer",
-        fact_sales,
-        "customer_id",
-        dim_customer,
-        "customer_id"
-    ),
-    (
-        "product",
-        fact_sales,
-        "product_id",
-        dim_product,
-        "product_id"
-    ),
-    (
-        "order date",
-        fact_sales,
-        "order_date_key",
-        dim_date,
-        "date_key"
-    )
-]
-
-for (
-    relationship_name,
-    fact_dataframe,
-    fact_key,
-    dimension_dataframe,
-    dimension_key
-) in relationship_validations:
-    missing_relationship_count = (
-        fact_dataframe.alias("f")
-        .join(
-            dimension_dataframe.alias("d"),
-            F.col(f"f.{fact_key}")
-            == F.col(f"d.{dimension_key}"),
-            "left_anti"
+    # Build Fact Sales using point-in-time SCD2 lookup to gold.dim_product
+    silver_for_fact = persisted_silver if full_silver_rebuild else valid_silver
+    if (full_silver_rebuild or merged_silver_count > 0) and silver_for_fact is not None:
+        dim_prod_scd2 = spark.table("gold.dim_product").select("product_sk", "product_id", "effective_from", "effective_to", "is_current")
+        fact_src = (
+            silver_for_fact.alias("s")
+            .join(
+                dim_prod_scd2.alias("dp"),
+                (F.col("s.product_id") == F.col("dp.product_id"))
+                & (F.col("s.order_date").cast("timestamp") >= F.col("dp.effective_from"))
+                & (F.col("s.order_date").cast("timestamp") < F.col("dp.effective_to")),
+                "left",
+            )
+            .select(
+                F.col("s.sales_order_detail_id").cast("bigint").alias("sales_order_detail_id"),
+                F.col("s.sales_order_id").cast("bigint").alias("sales_order_id"),
+                F.date_format(F.col("s.order_date"), "yyyyMMdd").cast("int").alias("order_date_key"),
+                F.when(F.col("s.due_date").isNotNull(), F.date_format(F.col("s.due_date"), "yyyyMMdd").cast("int")).alias("due_date_key"),
+                F.when(F.col("s.ship_date").isNotNull(), F.date_format(F.col("s.ship_date"), "yyyyMMdd").cast("int")).alias("ship_date_key"),
+                F.col("s.customer_id").cast("bigint").alias("customer_id"),
+                F.col("s.product_id").cast("bigint").alias("product_id"),
+                F.col("dp.product_sk").cast("bigint").alias("product_sk"),
+                F.col("s.order_status").cast("int").alias("order_status"),
+                F.col("s.order_quantity").cast("int").alias("order_quantity"),
+                F.col("s.unit_price").cast("decimal(18,4)").alias("unit_price"),
+                F.col("s.unit_price_discount").cast("decimal(18,4)").alias("unit_price_discount"),
+                F.col("s.line_total").cast("decimal(18,2)").alias("line_total"),
+            )
         )
-        .count()
-    )
+        if full_silver_rebuild:
+            fact_src.write.format("delta").mode("overwrite").option("overwriteSchema", "true").saveAsTable("gold.fact_sales")
+        else:
+            (
+                DeltaTable.forName(spark, "gold.fact_sales").alias("t")
+                .merge(fact_src.alias("s"), "t.sales_order_detail_id = s.sales_order_detail_id")
+                .whenMatchedUpdateAll()
+                .whenNotMatchedInsertAll()
+                .execute()
+            )
 
-    if missing_relationship_count > 0:
-        raise ValueError(
-            f"{relationship_name.title()} relationship validation "
-            f"failed: {missing_relationship_count} unmatched fact rows."
-        )
+    # ------------------------------------------------------------
+    # 6. Referential Integrity & Silver-to-Gold Reconciliation
+    # ------------------------------------------------------------
+    persisted_fact = spark.table("gold.fact_sales")
+    persisted_cust = spark.table("gold.dim_customer")
+    persisted_date = spark.table("gold.dim_date")
 
-optional_date_relationships = [
-    "due_date_key",
-    "ship_date_key"
-]
-
-for fact_date_key in optional_date_relationships:
-    missing_relationship_count = (
-        fact_sales
-        .filter(F.col(fact_date_key).isNotNull())
-        .alias("f")
-        .join(
-            dim_date.alias("d"),
-            F.col(f"f.{fact_date_key}")
-            == F.col("d.date_key"),
-            "left_anti"
-        )
-        .count()
-    )
-
-    if missing_relationship_count > 0:
-        raise ValueError(
-            f"{fact_date_key} relationship validation failed: "
-            f"{missing_relationship_count} unmatched fact rows."
-        )
-
-
-# ------------------------------------------------------------
-# 18. Write Gold tables
-# ------------------------------------------------------------
-
-spark.sql("CREATE SCHEMA IF NOT EXISTS gold")
-
-gold_tables = {
-    "gold.dim_customer": dim_customer,
-    "gold.dim_product": dim_product,
-    "gold.dim_date": dim_date,
-    "gold.fact_sales": fact_sales
-}
-
-for table_name, dataframe in gold_tables.items():
-    (
-        dataframe.write
-        .format("delta")
-        .mode("overwrite")
-        .option("overwriteSchema", "true")
-        .saveAsTable(table_name)
-    )
-
-
-# ------------------------------------------------------------
-# 19. Validate persisted Gold tables
-# ------------------------------------------------------------
-
-persisted_dim_customer = validate_persisted_table(
-    "gold.dim_customer",
-    dim_customer,
-    dim_customer.columns
-)
-
-persisted_dim_product = validate_persisted_table(
-    "gold.dim_product",
-    dim_product,
-    dim_product.columns
-)
-
-persisted_dim_date = validate_persisted_table(
-    "gold.dim_date",
-    dim_date,
-    dim_date.columns
-)
-
-persisted_fact_sales = validate_persisted_table(
-    "gold.fact_sales",
-    fact_sales,
-    fact_sales.columns
-)
-
-
-# ------------------------------------------------------------
-# 20. Reconcile Silver and Gold totals
-# ------------------------------------------------------------
-
-silver_totals = (
-    silver_sales
-    .agg(
-        F.sum("order_quantity").alias("total_quantity"),
-        F.round(
-            F.sum("line_total"),
-            2
-        ).alias("total_sales")
-    )
-    .first()
-)
-
-gold_totals = (
-    persisted_fact_sales
-    .agg(
-        F.sum("order_quantity").alias("total_quantity"),
-        F.round(
-            F.sum("line_total"),
-            2
-        ).alias("total_sales")
-    )
-    .first()
-)
-
-if silver_totals["total_quantity"] != gold_totals["total_quantity"]:
-    raise ValueError(
-        "Silver-to-Gold quantity reconciliation failed: "
-        f"silver={silver_totals['total_quantity']}, "
-        f"gold={gold_totals['total_quantity']}"
-    )
-
-if silver_totals["total_sales"] != gold_totals["total_sales"]:
-    raise ValueError(
-        "Silver-to-Gold sales reconciliation failed: "
-        f"silver={silver_totals['total_sales']}, "
-        f"gold={gold_totals['total_sales']}"
-    )
-
-
-# ------------------------------------------------------------
-# 21. Create the Power BI measure container
-# ------------------------------------------------------------
-
-dax_table = spark.createDataFrame(
-    [("DAX Measures",)],
-    ["measure_group"]
-)
-
-(
-    dax_table.write
-    .format("delta")
-    .mode("overwrite")
-    .option("overwriteSchema", "true")
-    .saveAsTable("gold.DAX")
-)
-
-persisted_dax_count = spark.table("gold.DAX").count()
-
-if persisted_dax_count != 1:
-    raise ValueError(
-        "gold.DAX validation failed: "
-        f"expected=1, actual={persisted_dax_count}"
-    )
-
-
-# ------------------------------------------------------------
-# 22. Create the execution summary
-# ------------------------------------------------------------
-
-execution_summary = (
-    silver_sales
-    .agg(
-        F.count("*").alias("sales_lines"),
-
-        F.countDistinct("sales_order_id")
-        .alias("orders"),
-
-        F.countDistinct("sales_order_detail_id")
-        .alias("unique_sales_lines"),
-
-        F.countDistinct("customer_id")
-        .alias("customers"),
-
-        F.countDistinct("product_id")
-        .alias("products"),
-
-        F.countDistinct("product_category_id")
-        .alias("product_categories"),
-
-        F.sum("order_quantity")
-        .alias("total_quantity"),
-
-        F.round(
-            F.sum("line_total"),
-            2
-        ).alias("total_sales"),
-
-        F.round(
-            F.avg("line_total"),
-            2
-        ).alias("average_sales_line_value"),
-
-        F.min("order_date")
-        .alias("first_order_date"),
-
-        F.max("order_date")
-        .alias("last_order_date")
-    )
-)
-
-table_summary = spark.createDataFrame(
-    [
-        (
-            "silver.sales",
-            silver_sales.count()
-        ),
-        (
-            "gold.dim_customer",
-            persisted_dim_customer.count()
-        ),
-        (
-            "gold.dim_product",
-            persisted_dim_product.count()
-        ),
-        (
-            "gold.dim_date",
-            persisted_dim_date.count()
-        ),
-        (
-            "gold.fact_sales",
-            persisted_fact_sales.count()
-        ),
-        (
-            "gold.DAX",
-            persisted_dax_count
-        )
-    ],
-    [
-        "table_name",
-        "row_count"
+    fk_checks = [
+        ("fk_customer", persisted_fact, "customer_id", persisted_cust, "customer_id"),
+        ("fk_product_sk", persisted_fact, "product_sk", persisted_dim_product, "product_sk"),
+        ("fk_order_date", persisted_fact, "order_date_key", persisted_date, "date_key"),
+        ("fk_due_date", persisted_fact.filter(F.col("due_date_key").isNotNull()), "due_date_key", persisted_date, "date_key"),
+        ("fk_ship_date", persisted_fact.filter(F.col("ship_date_key").isNotNull()), "ship_date_key", persisted_date, "date_key"),
     ]
-)
+    fact_cnt = persisted_fact.count()
+    for rule_name, f_df, f_col, d_df, d_col in fk_checks:
+        unmatched = f_df.alias("f").join(d_df.alias("d"), F.col(f"f.{f_col}") == F.col(f"d.{d_col}"), "left_anti").count()
+        if unmatched > 0:
+            fail_critical("gold", "fact_sales", rule_name, fact_cnt, unmatched, f"{unmatched} unmatched rows on {f_col}.")
+        log_dq("gold", "fact_sales", rule_name, "CRITICAL", fact_cnt, 0, "PASSED")
 
+    s_tot = persisted_silver.agg(F.count("*").alias("cnt"), F.sum("order_quantity").alias("qty"), F.round(F.sum("line_total"), 2).alias("sales")).first()
+    g_tot = persisted_fact.agg(F.count("*").alias("cnt"), F.sum("order_quantity").alias("qty"), F.round(F.sum("line_total"), 2).alias("sales")).first()
+    if s_tot["cnt"] != g_tot["cnt"] or s_tot["qty"] != g_tot["qty"] or s_tot["sales"] != g_tot["sales"]:
+        fail_critical(
+            "gold",
+            "fact_sales",
+            "silver_to_gold_reconciliation",
+            s_tot["cnt"],
+            abs(int(s_tot["cnt"]) - int(g_tot["cnt"])),
+            f"Mismatch silver={s_tot.asDict()} vs gold={g_tot.asDict()}",
+        )
+    log_dq("gold", "fact_sales", "silver_to_gold_reconciliation", "CRITICAL", g_tot["cnt"], 0, "PASSED", f"sales={g_tot['sales']}, qty={g_tot['qty']}")
 
-# ------------------------------------------------------------
-# 23. Display final validation results
-# ------------------------------------------------------------
+    # ------------------------------------------------------------
+    # 7. Advance watermarks, drop legacy gold.dax if requested, Optimize & Vacuum
+    # ------------------------------------------------------------
+    upsert_watermarks(list(bronze_max_wm.items()))
 
-print("")
-print("============================================================")
-print("AdventureWorks transformation completed successfully.")
-print("============================================================")
-print(f"Bronze sales detail rows: {source_detail_count}")
-print(f"Silver sales rows: {silver_sales.count()}")
-print(f"Gold fact rows: {persisted_fact_sales.count()}")
-print(f"Customers: {persisted_dim_customer.count()}")
-print(f"Products: {persisted_dim_product.count()}")
-print(
-    "Product categories: "
-    f"{persisted_dim_product.select('product_category_id').distinct().count()}"
-)
-print(f"Dates: {persisted_dim_date.count()}")
-print(f"Total quantity: {gold_totals['total_quantity']}")
-print(f"Total sales: {gold_totals['total_sales']}")
-print("Duplicate sales detail IDs: 0")
-print("Invalid required null values: 0")
-print("Invalid business-rule rows: 0")
-print("Incorrect line-total calculations: 0")
-print("Silver-to-Gold reconciliation: passed")
-print("============================================================")
+    if drop_dax_flag:
+        spark.sql("DROP TABLE IF EXISTS gold.dax")
 
-display(execution_summary)
+    optimize_targets = [
+        ("silver.sales", "ZORDER BY (order_date, sales_order_id)"),
+        ("gold.fact_sales", "ZORDER BY (order_date_key, customer_id, product_sk)"),
+        ("gold.dim_product", "ZORDER BY (product_id, is_current)"),
+        ("gold.dim_customer", "ZORDER BY (customer_id)"),
+        ("gold.dim_date", ""),
+    ]
+    for tbl, zorder in optimize_targets:
+        spark.sql(f"OPTIMIZE {tbl} {zorder}".strip())
+        spark.sql(f"VACUUM {tbl} RETAIN {vacuum_hours_val} HOURS")
 
-display(
-    table_summary
-    .orderBy("table_name")
-)
+    summary = {
+        "status": "Succeeded",
+        "run_id": run_id,
+        "run_mode": run_mode_norm,
+        "candidate_sales_rows": int(candidate_count),
+        "merged_silver_rows": int(merged_silver_count),
+        "quarantined_rows": int(quarantined_count),
+        "scd2_product_changes": int(scd2_changes),
+        "gold_fact_rows": int(g_tot["cnt"]),
+        "gold_total_quantity": int(g_tot["qty"] or 0),
+        "gold_total_sales": float(g_tot["sales"] or 0),
+    }
+    print(json.dumps(summary, indent=2))
+finally:
+    flush_dq_results()
 
-display(
-    persisted_fact_sales
-    .orderBy(
-        "sales_order_id",
-        "sales_order_detail_id"
-    )
-    .limit(20)
-)
-
-# METADATA ********************
-
-# META {
-# META   "language": "python",
-# META   "language_group": "synapse_pyspark"
-# META }
+notebookutils.notebook.exit(json.dumps(summary))

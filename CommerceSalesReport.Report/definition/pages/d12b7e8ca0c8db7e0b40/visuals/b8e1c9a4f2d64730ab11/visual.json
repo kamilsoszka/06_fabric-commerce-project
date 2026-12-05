@@ -20,54 +20,44 @@
                 "Measure": {
                   "Expression": {
                     "SourceRef": {
-                      "Entity": "dax"
+                      "Entity": "_Measures"
                     }
                   },
                   "Property": "Customers"
                 }
               },
-              "queryRef": "dax.Customers",
+              "queryRef": "_Measures.Customers",
               "nativeQueryRef": "Customers",
               "displayName": "Customers"
             },
             {
               "field": {
-                "Aggregation": {
+                "Measure": {
                   "Expression": {
-                    "Column": {
-                      "Expression": {
-                        "SourceRef": {
-                          "Entity": "dim_product"
-                        }
-                      },
-                      "Property": "product_name"
+                    "SourceRef": {
+                      "Entity": "_Measures"
                     }
                   },
-                  "Function": 2
+                  "Property": "Total Products"
                 }
               },
-              "queryRef": "Min(dim_product.product_name)",
-              "nativeQueryRef": "Products",
+              "queryRef": "_Measures.Total Products",
+              "nativeQueryRef": "Total Products",
               "displayName": "Products"
             },
             {
               "field": {
-                "Aggregation": {
+                "Measure": {
                   "Expression": {
-                    "Column": {
-                      "Expression": {
-                        "SourceRef": {
-                          "Entity": "dim_product"
-                        }
-                      },
-                      "Property": "product_category_name"
+                    "SourceRef": {
+                      "Entity": "_Measures"
                     }
                   },
-                  "Function": 2
+                  "Property": "Total Categories"
                 }
               },
-              "queryRef": "Min(dim_product.product_category_name)",
-              "nativeQueryRef": "Categories",
+              "queryRef": "_Measures.Total Categories",
+              "nativeQueryRef": "Total Categories",
               "displayName": "Categories"
             }
           ]
@@ -80,7 +70,7 @@
               "Measure": {
                 "Expression": {
                   "SourceRef": {
-                    "Entity": "dax"
+                    "Entity": "_Measures"
                   }
                 },
                 "Property": "Total Sales"
@@ -112,7 +102,7 @@
             }
           },
           "selector": {
-            "metadata": "dax.Customers"
+            "metadata": "_Measures.Customers"
           }
         }
       ]

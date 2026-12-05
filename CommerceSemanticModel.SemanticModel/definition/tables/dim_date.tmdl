@@ -1,8 +1,10 @@
+/// Calendar date dimension marked as a Date Table (keyed on full_date).
 table dim_date
 	lineageTag: 6145b245-807f-4839-bb49-4bcf758ac563
 	sourceLineageTag: [gold].[dim_date]
 	dataCategory: Time
 
+	/// Integer surrogate date key in YYYYMMDD format.
 	column date_key
 		dataType: int64
 		isHidden
@@ -14,10 +16,12 @@ table dim_date
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Calendar date value used for time intelligence calculations.
 	column full_date
 		dataType: dateTime
 		isKey
 		formatString: yyyy-MM-dd
+		displayFolder: Calendar
 		lineageTag: 5fee5297-3f79-47c1-abb0-0708c0988012
 		sourceLineageTag: full_date
 		summarizeBy: none
@@ -25,9 +29,11 @@ table dim_date
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Four-digit calendar year.
 	column year
 		dataType: int64
 		formatString: 0
+		displayFolder: Calendar
 		lineageTag: 6a09c8bb-adc5-476a-b86d-542b0defe746
 		sourceLineageTag: year
 		summarizeBy: none
@@ -35,10 +41,12 @@ table dim_date
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Calendar quarter number (1-4), used for sorting quarter_name.
 	column quarter_number
 		dataType: int64
 		isHidden
 		formatString: 0
+		displayFolder: Calendar
 		lineageTag: f124af85-9b68-4d06-9e4c-33c82624601e
 		sourceLineageTag: quarter_number
 		summarizeBy: none
@@ -46,8 +54,10 @@ table dim_date
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Calendar quarter label (e.g. Q1).
 	column quarter_name
 		dataType: string
+		displayFolder: Calendar
 		lineageTag: 59149cfb-953e-4fc8-b303-6bb996562743
 		sourceLineageTag: quarter_name
 		summarizeBy: none
@@ -56,10 +66,12 @@ table dim_date
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Calendar month number (1-12), used for sorting month_name.
 	column month_number
 		dataType: int64
 		isHidden
 		formatString: 0
+		displayFolder: Calendar
 		lineageTag: 88571690-5524-49e1-800c-aae3bf99dbff
 		sourceLineageTag: month_number
 		summarizeBy: none
@@ -67,8 +79,10 @@ table dim_date
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Full English month name.
 	column month_name
 		dataType: string
+		displayFolder: Calendar
 		lineageTag: 9de2a86e-3c0d-4e79-9db2-4e683a79883f
 		sourceLineageTag: month_name
 		summarizeBy: none
@@ -77,8 +91,10 @@ table dim_date
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Year and month label in YYYY-MM format.
 	column year_month
 		dataType: string
+		displayFolder: Calendar
 		lineageTag: 196a609a-f22b-4cf3-b7bd-ebbf12749e64
 		sourceLineageTag: year_month
 		summarizeBy: none
@@ -86,9 +102,11 @@ table dim_date
 
 		annotation SummarizationSetBy = Automatic
 
+	/// ISO-style week number within the year.
 	column week_of_year
 		dataType: int64
 		formatString: 0
+		displayFolder: Week & Day
 		lineageTag: 5066999b-d207-44fd-9075-8fdf95fb3df8
 		sourceLineageTag: week_of_year
 		summarizeBy: none
@@ -96,9 +114,11 @@ table dim_date
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Day number within the calendar month (1-31).
 	column day_of_month
 		dataType: int64
 		formatString: 0
+		displayFolder: Week & Day
 		lineageTag: 22dd343f-31e4-45c0-80d6-1c4a47286a1e
 		sourceLineageTag: day_of_month
 		summarizeBy: none
@@ -106,10 +126,12 @@ table dim_date
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Day of week number, used for sorting day_of_week_name.
 	column day_of_week_number
 		dataType: int64
 		isHidden
 		formatString: 0
+		displayFolder: Week & Day
 		lineageTag: 732c2e4f-84f9-4ce1-aad6-e47361cfc86e
 		sourceLineageTag: day_of_week_number
 		summarizeBy: none
@@ -117,8 +139,10 @@ table dim_date
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Full name of the day of week.
 	column day_of_week_name
 		dataType: string
+		displayFolder: Week & Day
 		lineageTag: e5d2cbf7-f0af-45ce-8fb3-ef4293a675a9
 		sourceLineageTag: day_of_week_name
 		summarizeBy: none
@@ -127,9 +151,11 @@ table dim_date
 
 		annotation SummarizationSetBy = Automatic
 
+	/// Flag indicating whether the date falls on Saturday or Sunday.
 	column is_weekend
 		dataType: boolean
 		formatString: """TRUE"";""TRUE"";""FALSE"""
+		displayFolder: Week & Day
 		lineageTag: e691e474-2aa9-4851-9575-41595c743549
 		sourceLineageTag: is_weekend
 		summarizeBy: none

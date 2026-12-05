@@ -1,0 +1,12 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "DataPipeline",
+    "displayName": "RunCommerceELT",
+    "description": "End-to-end AdventureWorks ELT orchestration"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "0136fa02-4bd5-8fb4-47de-888b3f3ba3d6"
+  }
+}

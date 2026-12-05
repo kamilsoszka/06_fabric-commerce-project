@@ -1,91 +1,126 @@
-table dax
-	lineageTag: 03da53e6-9757-416b-85e1-45c4bd7ef865
-	sourceLineageTag: [gold].[dax]
+/// Dedicated measure table holding all business KPIs and alternate-date DAX measures.
+table _Measures
+	lineageTag: 730cc457-3562-456c-a313-4a3fe518e92a
 
+	/// Total net sales revenue across all order lines (after discounts).
 	measure 'Total Sales' = SUM(fact_sales[line_total])
 		formatString: $#,0.00;($#,0.00);$#,0.00
 		displayFolder: Sales
 		lineageTag: 2b6c993a-8a1e-4564-8b77-8815e85005f9
 
+	/// Total number of units sold across all order lines.
 	measure 'Total Quantity' = SUM(fact_sales[order_quantity])
 		formatString: #,0
 		displayFolder: Sales
 		lineageTag: 4c64e8cd-237e-4284-b4e5-957d7a4dd5b6
 
+	/// Distinct count of sales orders.
 	measure 'Total Orders' = DISTINCTCOUNT(fact_sales[sales_order_id])
 		formatString: #,0
 		displayFolder: Counts
 		lineageTag: c4166150-4278-4626-9e33-5944fa25ccd1
 
+	/// Total count of sales order detail lines.
 	measure 'Sales Lines' = COUNTROWS(fact_sales)
 		formatString: #,0
 		displayFolder: Counts
 		lineageTag: f2691323-06fc-491f-8bc5-2658680a8fe1
 
+	/// Distinct count of purchasing customers.
 	measure Customers = DISTINCTCOUNT(fact_sales[customer_id])
 		formatString: #,0
 		displayFolder: Counts
 		lineageTag: cd1aeeba-a305-4576-93b0-1dc134c4faef
 
+	/// Distinct count of unique products sold (by business product_id).
 	measure 'Products Sold' = DISTINCTCOUNT(fact_sales[product_id])
 		formatString: #,0
 		displayFolder: Counts
 		lineageTag: 45e0d9da-1779-46f9-95f0-44b6edb15f09
 
+	/// Distinct count of current catalog products in dim_product.
+	measure 'Total Products' = CALCULATE(DISTINCTCOUNT(dim_product[product_id]), dim_product[is_current] = TRUE())
+		formatString: #,0
+		displayFolder: Counts
+		lineageTag: 6505a628-af4d-47bb-9129-3629108a9ba4
+
+	/// Distinct count of product categories in dim_product.
+	measure 'Total Categories' = DISTINCTCOUNT(dim_product[product_category_id])
+		formatString: #,0
+		displayFolder: Counts
+		lineageTag: 4884276a-a73e-4895-9ad0-851b82d5569c
+
+	/// Average net revenue per sales order.
 	measure 'Average Order Value' = DIVIDE([Total Sales], [Total Orders])
 		formatString: $#,0.00;($#,0.00);$#,0.00
 		displayFolder: Averages
 		lineageTag: f19dd01f-4b6b-45a1-aff1-02358b09eb6b
 
+	/// Average net revenue per order detail line.
 	measure 'Average Sales Line Value' = DIVIDE([Total Sales], [Sales Lines])
 		formatString: $#,0.00;($#,0.00);$#,0.00
 		displayFolder: Averages
 		lineageTag: ed12bcce-2261-47c7-9883-2196419dafcd
 
+	/// Quantity-weighted average selling price before discount.
 	measure 'Average Unit Price' = DIVIDE(SUMX(fact_sales, fact_sales[unit_price] * fact_sales[order_quantity]), [Total Quantity])
 		formatString: $#,0.00;($#,0.00);$#,0.00
 		displayFolder: Averages
 		lineageTag: e6942781-08ef-4ead-bac3-9b529fc48d68
 
+	/// Gross revenue before line-level discounts.
 	measure 'Gross Sales Before Discount' = SUMX(fact_sales, fact_sales[order_quantity] * fact_sales[unit_price])
 		formatString: $#,0.00;($#,0.00);$#,0.00
 		displayFolder: Discounts
 		lineageTag: 2a4e6b79-19bc-4605-9ffd-882cbb9a2e5c
 
+	/// Total discount value granted (Gross Sales Before Discount minus Total Sales).
 	measure 'Discount Amount' = [Gross Sales Before Discount] - [Total Sales]
 		formatString: $#,0.00;($#,0.00);$#,0.00
 		displayFolder: Discounts
 		lineageTag: b7820699-2435-43b3-85f6-095e4df045cf
 
+	/// Share of gross sales granted as discounts.
 	measure 'Discount Percentage' = DIVIDE([Discount Amount], [Gross Sales Before Discount])
 		formatString: 0.00%
 		displayFolder: Discounts
 		lineageTag: 5f9f2233-1dda-439c-a638-11fbe8050285
 
+	/// Total net sales evaluated on order due date via inactive relationship.
 	measure 'Sales by Due Date' = CALCULATE([Total Sales], USERELATIONSHIP(fact_sales[due_date_key], dim_date[date_key]))
 		formatString: $#,0.00;($#,0.00);$#,0.00
 		displayFolder: Alternate Dates
 		lineageTag: e26c3d62-dfae-41e3-b83e-edb07c8fd127
 
+	/// Total net sales evaluated on order ship date via inactive relationship.
 	measure 'Sales by Ship Date' = CALCULATE([Total Sales], USERELATIONSHIP(fact_sales[ship_date_key], dim_date[date_key]))
 		formatString: $#,0.00;($#,0.00);$#,0.00
 		displayFolder: Alternate Dates
 		lineageTag: b788ac5b-302f-4a67-af22-fae3f21baf3d
 
-	column measure_group
-		dataType: string
+	/// Distinct order count evaluated on order due date via inactive relationship.
+	measure 'Orders by Due Date' = CALCULATE([Total Orders], USERELATIONSHIP(fact_sales[due_date_key], dim_date[date_key]))
+		formatString: #,0
+		displayFolder: Alternate Dates
+		lineageTag: 784f6e0f-652d-4176-87f0-59f2af12efdd
+
+	/// Distinct order count evaluated on order ship date via inactive relationship.
+	measure 'Orders by Ship Date' = CALCULATE([Total Orders], USERELATIONSHIP(fact_sales[ship_date_key], dim_date[date_key]))
+		formatString: #,0
+		displayFolder: Alternate Dates
+		lineageTag: 2a886c1c-73cd-46df-a3bf-2a351b0e549f
+
+	column _Placeholder
+		dataType: int64
 		isHidden
-		lineageTag: 39f8380e-93c7-49a7-a671-22fb0a606a39
-		sourceLineageTag: measure_group
+		formatString: 0
+		lineageTag: f0cb35c5-0595-4e15-a7a5-e9f2e80b5ac3
 		summarizeBy: none
-		sourceColumn: measure_group
+		sourceColumn: [_Placeholder]
 
 		annotation SummarizationSetBy = Automatic
 
-	partition dax = entity
-		mode: directLake
-		source
-			entityName: dax
-			schemaName: gold
-			expressionSource: 'DirectLake - CommerceLakehouse'
+	partition _Measures = calculated
+		mode: import
+		source = ROW("_Placeholder", 0)
 

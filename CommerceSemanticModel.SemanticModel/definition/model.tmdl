@@ -1,12 +1,14 @@
 model Model
 	culture: en-US
 	defaultPowerBIDataSourceVersion: powerBI_V3
+	discourageImplicitMeasures
 	sourceQueryCulture: en-US
+	directLakeBehavior: directLakeOnly
 	dataAccessOptions
 		legacyRedirects
 		returnErrorValuesAsNull
 
-annotation __PBI_TimeIntelligenceEnabled = 1
+annotation __PBI_TimeIntelligenceEnabled = 0
 
 annotation PBI_QueryOrder = ["DirectLake - CommerceLakehouse"]
 
@@ -16,5 +18,9 @@ ref table dim_customer
 ref table dim_date
 ref table dim_product
 ref table fact_sales
-ref table dax
+ref table _Measures
+ref table 'Time Intelligence'
+
+ref role 'Category - Accessories'
+ref role 'Category - Components'
 

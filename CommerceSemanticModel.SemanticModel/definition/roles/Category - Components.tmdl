@@ -1,0 +1,6 @@
+/// Static RLS role restricting visibility to drivetrain and component categories.
+role 'Category - Components'
+	modelPermission: read
+
+	tablePermission dim_product = dim_product[product_category_name] IN {"Bottom Brackets", "Brakes", "Chains", "Cranksets", "Derailleurs", "Forks", "Handlebars"}
+
