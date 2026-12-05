@@ -8,6 +8,8 @@
 
 An end-to-end, enterprise-grade commerce analytics platform engineered on **Microsoft Fabric**. The solution ingests operational transactional data from an Azure SQL / Fabric SQL database, orchestrates an idempotent Medallion Architecture with automated data quality gates and **SCD Type 2** tracking, exposes pure **Direct Lake** semantic modeling over OneLake Delta Parquet, and automates modern **PBIR (Power BI Enhanced Report Format)** reporting through Fabric REST APIs.
 
+![Commerce Sales Analytics report](docs/images/01-power-bi-report-key-insights.png)
+
 ---
 
 ## Architecture Overview
