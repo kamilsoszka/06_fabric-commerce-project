@@ -15,42 +15,42 @@ An end-to-end, enterprise-grade commerce analytics platform engineered on **Micr
 ```mermaid
 flowchart TD
     subgraph Ingestion["1. Ingestion Layer"]
-        SQL[("Fabric SQL Database<br/>(AdventureWorksLT)")]
-        CJ["Copy Job<br/>(ModifiedDate Watermark,<br/>Snapshot + Incremental)"]
-        SQL -->|Append / Delta| CJ
+        SQL[("Fabric SQL Database<br/>AdventureWorksLT")]
+        CJ["Copy Job<br/>ModifiedDate Watermark"]
+        SQL -->|"Append / Delta"| CJ
     end
 
     subgraph Medallion["2. Medallion Storage (OneLake Lakehouse)"]
-        CJ -->|Raw Tables| Bronze[("Bronze Layer<br/>Raw Delta Tables")]
-        Bronze --> NB["TransformAdventureWorks<br/>(PySpark Engine)"]
+        CJ -->|"Raw Tables"| Bronze[("Bronze Layer<br/>Raw Delta Tables")]
+        Bronze --> NB["TransformAdventureWorks<br/>PySpark Engine"]
         
         subgraph Quality["Quality & Governance"]
-            NB -->|Validation Rules| DQ[("meta.dq_results")]
-            NB -->|Failed Records| QRN[("silver.sales_quarantine")]
+            NB -->|"Validation Rules"| DQ[("meta.dq_results")]
+            NB -->|"Failed Records"| QRN[("silver.sales_quarantine")]
         end
 
-        NB -->|Cleansed & Conformed| Silver[("Silver Layer<br/>sales, customer, product")]
-        Silver -->|Idempotent MERGE & SCD2| Gold[("Gold Star Schema<br/>dim_customer, dim_product (SCD2)<br/>dim_date, fact_sales")]
+        NB -->|"Cleansed & Conformed"| Silver[("Silver Layer<br/>sales, customer, product")]
+        Silver -->|"Idempotent MERGE & SCD2"| Gold[("Gold Star Schema<br/>dim_customer, dim_product SCD2<br/>dim_date, fact_sales")]
     end
 
     subgraph Semantic["3. Analytical Engine (Direct Lake)"]
-        Gold -->|Direct Lake on OneLake<br/>(No Import / DirectQuery)| SM["CommerceSemanticModel<br/>(TMDL Definition)"]
+        Gold -->|"Direct Lake on OneLake"| SM["CommerceSemanticModel<br/>TMDL Definition"]
         SM --- CG["Time Intelligence<br/>Calculation Group"]
-        SM --- RLS["Row-Level Security<br/>(Accessories / Components)"]
-        SM --- Meas["Dedicated _Measures Table<br/>(18 explicit DAX measures)"]
+        SM --- RLS["Row-Level Security<br/>Accessories / Components"]
+        SM --- Meas["Dedicated _Measures Table<br/>18 explicit DAX measures"]
     end
 
     subgraph Consumption["4. Presentation & BI"]
-        SM --> Rep["CommerceSalesReport<br/>(PBIR Format / REST API Automated)"]
-        Rep --> App["Commerce Analytics App<br/>(Published Organizational App)"]
+        SM --> Rep["CommerceSalesReport<br/>PBIR Format"]
+        Rep --> App["Commerce Analytics App<br/>Published Organizational App"]
     end
 
-    subgraph Orchestration["5. Orchestration & CI/CD"]
-        Pipe["RunCommerceELT Data Pipeline<br/>(Daily Scheduled Trigger @ 06:00 CET)"]
+    subgraph Orchestration["5. Orchestration & Governance"]
+        Pipe["RunCommerceELT Data Pipeline<br/>Daily Scheduled Trigger"]
         Pipe -.-> CJ
         Pipe -.-> NB
         Pipe -.-> SM
-        Git["Git Integration<br/>(Workspace &lt;-&gt; GitHub Synchronization)"]
+        Git["Git Integration<br/>Workspace to GitHub Sync"]
     end
 
     classDef storage fill:#0b2545,stroke:#134074,stroke-width:2px,color:#eef4f8;
