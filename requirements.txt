@@ -1,0 +1,17 @@
+# Core Data Engineering
+pyspark>=3.4.0,<4.0.0
+delta-spark>=2.4.0,<3.0.0
+pandas>=1.5.0
+pyarrow>=10.0.0
+
+# Testing (used in local CI & unit tests)
+pytest>=7.4.0
+chispa>=0.9.0
+
+# Utilities & API
+requests>=2.31.0
+PyYAML>=6.0
+
+# Fabric / Azure deployment (optional placeholders for CI)
+azure-identity>=1.14.0
+fabric-cicd>=0.1.0
