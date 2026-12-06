@@ -2,12 +2,11 @@ from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 from delta.tables import DeltaTable
 
-def upsert_scd2_dim_product(spark, dim_product_incoming, run_mode_norm, table_exists_func, log_dq_func, fail_critical_func):
+def upsert_scd2_dim_product(spark, dim_product_incoming, run_mode_norm, target_table, table_exists_func, log_dq_func, fail_critical_func):
     """
     Handles SCD Type 2 logic for gold.dim_product.
     Extracted from TransformAdventureWorks.Notebook for testability.
     """
-    target_table = "gold.dim_product"
     scd2_init_needed = (
         not table_exists_func(target_table)
         or "product_sk" not in spark.table(target_table).columns
