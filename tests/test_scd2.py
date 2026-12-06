@@ -1,4 +1,5 @@
 import pytest
+from datetime import datetime
 from pyspark.sql import functions as F
 from delta.tables import DeltaTable
 from chispa.dataframe_comparer import assert_df_equality
@@ -26,9 +27,13 @@ def test_scd2_initial_load_and_update(spark, base_test_path):
     """
     cols = ["product_id", "product_name", "attribute_hash", "effective_from", "effective_to", "is_current", "product_sk"]
     
+    # Convert string dates to datetime objects to match TIMESTAMP schema
+    dt_1900 = datetime(1900, 1, 1, 0, 0, 0)
+    dt_2024 = datetime(2024, 1, 1, 10, 0, 0)
+    
     # 1. Initial Load Mock Data
     initial_data = [
-        (1, "Bike-100", "hash_v1", "1900-01-01 00:00:00", None, True, 1001)
+        (1, "Bike-100", "hash_v1", dt_1900, None, True, 1001)
     ]
     df_init = spark.createDataFrame(initial_data, schema=schema_str)
     
@@ -38,8 +43,8 @@ def test_scd2_initial_load_and_update(spark, base_test_path):
     
     # 2. Incoming Data (Update for product 1, New product 2)
     incoming_data = [
-        (1, "Bike-100 v2", "hash_v2", "2024-01-01 10:00:00", None, True, 1002), # Changed
-        (2, "Helmet-200", "hash_v3", "2024-01-01 10:00:00", None, True, 1003)   # New
+        (1, "Bike-100 v2", "hash_v2", dt_2024, None, True, 1002), # Changed
+        (2, "Helmet-200", "hash_v3", dt_2024, None, True, 1003)   # New
     ]
     df_incoming = spark.createDataFrame(incoming_data, schema=schema_str)
     
@@ -76,10 +81,10 @@ def test_scd2_initial_load_and_update(spark, base_test_path):
     
     expected_data = [
         # Product 1: Old record closed, new record inserted
-        (1, "Bike-100", "hash_v1", "1900-01-01 00:00:00", "2024-01-01 10:00:00", False, 1001),
-        (1, "Bike-100 v2", "hash_v2", "2024-01-01 10:00:00", None, True, 1002),
+        (1, "Bike-100", "hash_v1", dt_1900, dt_2024, False, 1001),
+        (1, "Bike-100 v2", "hash_v2", dt_2024, None, True, 1002),
         # Product 2: New insert
-        (2, "Helmet-200", "hash_v3", "2024-01-01 10:00:00", None, True, 1003)
+        (2, "Helmet-200", "hash_v3", dt_2024, None, True, 1003)
     ]
     expected_df = spark.createDataFrame(expected_data, schema=schema_str).orderBy("product_id", "effective_from")
 
