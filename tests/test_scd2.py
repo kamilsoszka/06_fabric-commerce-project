@@ -1,5 +1,6 @@
 import pytest
 from datetime import datetime
+from decimal import Decimal
 from pyspark.sql import functions as F
 from chispa.dataframe_comparer import assert_df_equality
 from src.transformations import upsert_scd2_dim_product
@@ -11,7 +12,6 @@ def test_scd2_initial_load_and_update(spark, base_test_path):
     table_path = f"{base_test_path}/gold_dim_product"
     table_name = "dim_product_test_table"
     
-    # Zgodne z tym, co notebook przekazuje do funkcji jako "dim_product_incoming"
     incoming_schema = """
         product_id INT,
         product_name STRING,
@@ -28,8 +28,11 @@ def test_scd2_initial_load_and_update(spark, base_test_path):
     dt_1900 = datetime(1900, 1, 1, 0, 0, 0)
     dt_2024 = datetime(2024, 1, 1, 10, 0, 0)
     
-    # Inicjalizacja pustej tabeli (dla testu przyrostowego)
-    init_data = [(1, "Bike-100", "P-100", "Red", 1, "Bikes", 10.0, 20.0, dt_1900, "hash_v1")]
+    # Inicjalizacja pustej tabeli
+    init_data = [(
+        1, "Bike-100", "P-100", "Red", 1, "Bikes", 
+        Decimal("10.0"), Decimal("20.0"), dt_1900, "hash_v1"
+    )]
     df_init = spark.createDataFrame(init_data, schema=incoming_schema)
     
     # Wywołanie funkcji w trybie "full" (żeby utworzyła tabelę)
@@ -43,10 +46,16 @@ def test_scd2_initial_load_and_update(spark, base_test_path):
         fail_critical_func=lambda *args, **kwargs: pytest.fail(f"fail_critical: {args}")
     )
     
-    # Przygotowanie danych przyrostowych (zmiana dla 1, nowy dla 2)
+    # Przygotowanie danych przyrostowych
     incoming_data = [
-        (1, "Bike-100 v2", "P-100", "Red", 1, "Bikes", 10.0, 25.0, dt_2024, "hash_v2"),
-        (2, "Helmet-200", "P-200", "Blue", 2, "Helmets", 5.0, 15.0, dt_2024, "hash_v3")
+        (
+            1, "Bike-100 v2", "P-100", "Red", 1, "Bikes", 
+            Decimal("10.0"), Decimal("25.0"), dt_2024, "hash_v2"
+        ),
+        (
+            2, "Helmet-200", "P-200", "Blue", 2, "Helmets", 
+            Decimal("5.0"), Decimal("15.0"), dt_2024, "hash_v3"
+        )
     ]
     df_incoming = spark.createDataFrame(incoming_data, schema=incoming_schema)
     
@@ -64,7 +73,6 @@ def test_scd2_initial_load_and_update(spark, base_test_path):
     # --- ASSERTIONS ---
     final_df = spark.table(table_name).orderBy("product_id", "effective_from")
     
-    # Schemat po transformacji (z product_sk i effective_*)
     final_schema = """
         product_sk INT,
         product_id INT,
@@ -83,11 +91,20 @@ def test_scd2_initial_load_and_update(spark, base_test_path):
     
     expected_data = [
         # Product 1: Old closed
-        (1, 1, "Bike-100", "P-100", "Red", 1, "Bikes", 10.0, 20.0, "hash_v1", dt_1900, dt_2024, False),
+        (
+            1, 1, "Bike-100", "P-100", "Red", 1, "Bikes", 
+            Decimal("10.0"), Decimal("20.0"), "hash_v1", dt_1900, dt_2024, False
+        ),
         # Product 1: New active
-        (2, 1, "Bike-100 v2", "P-100", "Red", 1, "Bikes", 10.0, 25.0, "hash_v2", dt_2024, datetime(9999, 12, 31, 23, 59, 59), True),
+        (
+            2, 1, "Bike-100 v2", "P-100", "Red", 1, "Bikes", 
+            Decimal("10.0"), Decimal("25.0"), "hash_v2", dt_2024, datetime(9999, 12, 31, 23, 59, 59), True
+        ),
         # Product 2: New active
-        (3, 2, "Helmet-200", "P-200", "Blue", 2, "Helmets", 5.0, 15.0, "hash_v3", dt_2024, datetime(9999, 12, 31, 23, 59, 59), True)
+        (
+            3, 2, "Helmet-200", "P-200", "Blue", 2, "Helmets", 
+            Decimal("5.0"), Decimal("15.0"), "hash_v3", dt_2024, datetime(9999, 12, 31, 23, 59, 59), True
+        )
     ]
     
     expected_df = spark.createDataFrame(expected_data, schema=final_schema).orderBy("product_id", "effective_from")
