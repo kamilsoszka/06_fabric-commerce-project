@@ -14,12 +14,23 @@ def test_scd2_initial_load_and_update(spark, base_test_path):
     table_path = f"{base_test_path}/gold_dim_product"
     table_name = "gold_dim_product_test"
     
+    # Define explicit schema to prevent inference errors with NULLs
+    schema_str = """
+        product_id INT,
+        product_name STRING,
+        attribute_hash STRING,
+        effective_from TIMESTAMP,
+        effective_to TIMESTAMP,
+        is_current BOOLEAN,
+        product_sk INT
+    """
+    cols = ["product_id", "product_name", "attribute_hash", "effective_from", "effective_to", "is_current", "product_sk"]
+    
     # 1. Initial Load Mock Data
     initial_data = [
         (1, "Bike-100", "hash_v1", "1900-01-01 00:00:00", None, True, 1001)
     ]
-    cols = ["product_id", "product_name", "attribute_hash", "effective_from", "effective_to", "is_current", "product_sk"]
-    df_init = spark.createDataFrame(initial_data, cols)
+    df_init = spark.createDataFrame(initial_data, schema=schema_str)
     
     # Write initial table
     df_init.write.format("delta").mode("overwrite").save(table_path)
@@ -30,12 +41,9 @@ def test_scd2_initial_load_and_update(spark, base_test_path):
         (1, "Bike-100 v2", "hash_v2", "2024-01-01 10:00:00", None, True, 1002), # Changed
         (2, "Helmet-200", "hash_v3", "2024-01-01 10:00:00", None, True, 1003)   # New
     ]
-    df_incoming = spark.createDataFrame(incoming_data, cols)
+    df_incoming = spark.createDataFrame(incoming_data, schema=schema_str)
     
     # --- EXECUTE SCD2 LOGIC (mimicking your notebook) ---
-    # In a real scenario, this logic is in the notebook. Here we simulate the contract.
-    # In Step F, this will call an actual function from the refactored notebook.
-    
     existing_dim = spark.table(table_name)
     current_dim = existing_dim.filter(F.col("is_current") == True).select("product_id", "attribute_hash")
     
@@ -64,7 +72,7 @@ def test_scd2_initial_load_and_update(spark, base_test_path):
         new_versions.write.format("delta").mode("append").save(table_path)
     
     # --- ASSERTIONS ---
-    final_df = spark.table(table_name).orderBy("product_id", "effective_from")
+    final_df = spark.table(table_name).orderBy("product_id", "effective_from").select(cols)
     
     expected_data = [
         # Product 1: Old record closed, new record inserted
@@ -73,13 +81,7 @@ def test_scd2_initial_load_and_update(spark, base_test_path):
         # Product 2: New insert
         (2, "Helmet-200", "hash_v3", "2024-01-01 10:00:00", None, True, 1003)
     ]
-    expected_df = spark.createDataFrame(expected_data, cols).orderBy("product_id", "effective_from")
-    
-    # Convert timestamp columns to ensure type match
-    final_df = final_df.withColumn("effective_from", F.col("effective_from").cast("timestamp")) \
-                       .withColumn("effective_to", F.col("effective_to").cast("timestamp"))
-    expected_df = expected_df.withColumn("effective_from", F.col("effective_from").cast("timestamp")) \
-                             .withColumn("effective_to", F.col("effective_to").cast("timestamp"))
+    expected_df = spark.createDataFrame(expected_data, schema=schema_str).orderBy("product_id", "effective_from")
 
     assert_df_equality(final_df, expected_df, ignore_nullable=True)
     
