@@ -74,7 +74,7 @@ def test_scd2_initial_load_and_update(spark, base_test_path):
     final_df = spark.table(table_name).orderBy("product_id", "effective_from")
     
     final_schema = """
-        product_sk INT,
+        product_sk BIGINT,
         product_id INT,
         product_name STRING,
         product_number STRING,
