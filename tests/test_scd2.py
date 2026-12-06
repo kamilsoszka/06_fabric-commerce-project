@@ -15,7 +15,6 @@ def test_scd2_initial_load_and_update(spark, base_test_path):
     table_path = f"{base_test_path}/gold_dim_product"
     table_name = "gold_dim_product_test"
     
-    # Define explicit schema to prevent inference errors with NULLs
     schema_str = """
         product_id INT,
         product_name STRING,
@@ -27,7 +26,6 @@ def test_scd2_initial_load_and_update(spark, base_test_path):
     """
     cols = ["product_id", "product_name", "attribute_hash", "effective_from", "effective_to", "is_current", "product_sk"]
     
-    # Convert string dates to datetime objects to match TIMESTAMP schema
     dt_1900 = datetime(1900, 1, 1, 0, 0, 0)
     dt_2024 = datetime(2024, 1, 1, 10, 0, 0)
     
@@ -41,18 +39,17 @@ def test_scd2_initial_load_and_update(spark, base_test_path):
     df_init.write.format("delta").mode("overwrite").save(table_path)
     spark.sql(f"CREATE TABLE IF NOT EXISTS {table_name} USING DELTA LOCATION '{table_path}'")
     
-    # 2. Incoming Data (Update for product 1, New product 2)
+    # 2. Incoming Data
     incoming_data = [
-        (1, "Bike-100 v2", "hash_v2", dt_2024, None, True, 1002), # Changed
-        (2, "Helmet-200", "hash_v3", dt_2024, None, True, 1003)   # New
+        (1, "Bike-100 v2", "hash_v2", dt_2024, None, True, 1002), 
+        (2, "Helmet-200", "hash_v3", dt_2024, None, True, 1003)   
     ]
     df_incoming = spark.createDataFrame(incoming_data, schema=schema_str)
     
-    # --- EXECUTE SCD2 LOGIC (mimicking your notebook) ---
+    # --- EXECUTE SCD2 LOGIC ---
     existing_dim = spark.table(table_name)
     current_dim = existing_dim.filter(F.col("is_current") == True).select("product_id", "attribute_hash")
     
-    # Identify changes (new or changed hashes)
     changes_df = (
         df_incoming.alias("s")
         .join(current_dim.alias("t"), on="product_id", how="left")
@@ -68,27 +65,26 @@ def test_scd2_initial_load_and_update(spark, base_test_path):
             .whenMatchedUpdate(set={"effective_to": "s.new_effective_from", "is_current": "false"}) \
             .execute()
             
-        # Insert new records
+        # Insert new records - FIX: Explicitly select `cols` to drop the helper `new_effective_from` column
         new_versions = changes_df \
             .withColumn("effective_from", F.col("new_effective_from")) \
             .withColumn("effective_to", F.lit(None).cast("timestamp")) \
-            .withColumn("is_current", F.lit(True))
+            .withColumn("is_current", F.lit(True)) \
+            .select(cols) 
             
         new_versions.write.format("delta").mode("append").save(table_path)
     
     # --- ASSERTIONS ---
-    final_df = spark.table(table_name).orderBy("product_id", "effective_from").select(cols)
+    # FIX: Explicitly select cols before comparing
+    final_df = spark.table(table_name).select(cols).orderBy("product_id", "effective_from")
     
     expected_data = [
-        # Product 1: Old record closed, new record inserted
         (1, "Bike-100", "hash_v1", dt_1900, dt_2024, False, 1001),
         (1, "Bike-100 v2", "hash_v2", dt_2024, None, True, 1002),
-        # Product 2: New insert
         (2, "Helmet-200", "hash_v3", dt_2024, None, True, 1003)
     ]
     expected_df = spark.createDataFrame(expected_data, schema=schema_str).orderBy("product_id", "effective_from")
 
     assert_df_equality(final_df, expected_df, ignore_nullable=True)
     
-    # Cleanup
     spark.sql(f"DROP TABLE IF EXISTS {table_name}")
