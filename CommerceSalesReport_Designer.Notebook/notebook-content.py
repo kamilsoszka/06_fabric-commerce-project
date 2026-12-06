@@ -16,8 +16,16 @@ import json
 import time
 import requests
 
-WORKSPACE_ID = "8f884394-33ba-4d62-bed2-a3f3e69c2dc0"
-REPORT_ID = "8f9d2626-7e13-4f03-bd16-ddc81b3f55e7"
+# --- PARAMETERS ---
+# Auto-detect current workspace ID from Fabric runtime context
+WORKSPACE_ID = notebookutils.runtime.context.get('currentWorkspaceId')
+if not WORKSPACE_ID:
+    # Fallback for different runtime versions
+    WORKSPACE_ID = notebookutils.runtime.context.get('workspaceId')
+
+# Target Report ID (replace with an empty string if you want to parameterize it later via pipeline)
+
+# ------------------
 
 API_BASE_URL = "https://api.fabric.microsoft.com/v1"
 
@@ -817,8 +825,8 @@ import json
 import time
 import requests
 
-WORKSPACE_ID = "8f884394-33ba-4d62-bed2-a3f3e69c2dc0"
-REPORT_ID = "8f9d2626-7e13-4f03-bd16-ddc81b3f55e7"
+
+
 
 API_BASE_URL = "https://api.fabric.microsoft.com/v1"
 
@@ -980,8 +988,8 @@ import json
 import time
 import requests
 
-WORKSPACE_ID = "8f884394-33ba-4d62-bed2-a3f3e69c2dc0"
-REPORT_ID = "8f9d2626-7e13-4f03-bd16-ddc81b3f55e7"
+
+
 
 API_BASE_URL = "https://api.fabric.microsoft.com/v1"
 GET_DEFINITION_URL = (
@@ -1169,8 +1177,8 @@ import json
 import time
 import requests
 
-WORKSPACE_ID = "8f884394-33ba-4d62-bed2-a3f3e69c2dc0"
-REPORT_ID = "8f9d2626-7e13-4f03-bd16-ddc81b3f55e7"
+
+
 
 API_BASE_URL = "https://api.fabric.microsoft.com/v1"
 
@@ -1766,8 +1774,8 @@ import json
 import time
 import requests
 
-WORKSPACE_ID = "8f884394-33ba-4d62-bed2-a3f3e69c2dc0"
-REPORT_ID = "8f9d2626-7e13-4f03-bd16-ddc81b3f55e7"
+
+
 
 API_BASE_URL = "https://api.fabric.microsoft.com/v1"
 
@@ -2107,8 +2115,8 @@ import json
 import time
 import requests
 
-WORKSPACE_ID = "8f884394-33ba-4d62-bed2-a3f3e69c2dc0"
-REPORT_ID = "8f9d2626-7e13-4f03-bd16-ddc81b3f55e7"
+
+
 
 API_BASE_URL = "https://api.fabric.microsoft.com/v1"
 
@@ -2423,8 +2431,8 @@ import json
 import time
 import requests
 
-WORKSPACE_ID = "8f884394-33ba-4d62-bed2-a3f3e69c2dc0"
-REPORT_ID = "8f9d2626-7e13-4f03-bd16-ddc81b3f55e7"
+
+
 
 SOURCE_VISUAL_ID = "0f6912833e343e0ab588"
 TARGET_VISUAL_ID = "ab748ee501bd00e6377c"
@@ -2834,8 +2842,8 @@ import json
 import time
 import requests
 
-WORKSPACE_ID = "8f884394-33ba-4d62-bed2-a3f3e69c2dc0"
-REPORT_ID = "8f9d2626-7e13-4f03-bd16-ddc81b3f55e7"
+
+
 KPI_VISUAL_ID = "5d86c5a01b2606954c11"
 
 API_BASE_URL = "https://api.fabric.microsoft.com/v1"
@@ -3046,8 +3054,8 @@ import json
 import time
 import requests
 
-WORKSPACE_ID = "8f884394-33ba-4d62-bed2-a3f3e69c2dc0"
-REPORT_ID = "8f9d2626-7e13-4f03-bd16-ddc81b3f55e7"
+
+
 KPI_VISUAL_ID = "5d86c5a01b2606954c11"
 COVERAGE_VISUAL_ID = "b8e1c9a4f2d64730ab11"
 API_BASE_URL = "https://api.fabric.microsoft.com/v1"
