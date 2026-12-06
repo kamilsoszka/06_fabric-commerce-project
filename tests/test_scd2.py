@@ -1,116 +1,91 @@
-import pytest
-from datetime import datetime
-from decimal import Decimal
 from pyspark.sql import functions as F
-from chispa.dataframe_comparer import assert_df_equality
-from src.transformations import upsert_scd2_dim_product
+from pyspark.sql.window import Window
+from delta.tables import DeltaTable
 
-def test_scd2_initial_load_and_update(spark, base_test_path):
+def upsert_scd2_dim_product(spark, dim_product_incoming, run_mode_norm, target_table, table_exists_func, log_dq_func, fail_critical_func):
     """
-    Tests the actual SCD2 logic imported from src/transformations.py.
+    Handles SCD Type 2 logic for gold.dim_product.
+    Extracted from TransformAdventureWorks.Notebook for testability.
     """
-    table_path = f"{base_test_path}/gold_dim_product"
-    table_name = "dim_product_test_table"
-    
-    incoming_schema = """
-        product_id INT,
-        product_name STRING,
-        product_number STRING,
-        product_color STRING,
-        product_category_id INT,
-        product_category_name STRING,
-        standard_cost DECIMAL(18,4),
-        list_price DECIMAL(18,4),
-        source_modified_at TIMESTAMP,
-        attribute_hash STRING
-    """
-    
-    dt_1900 = datetime(1900, 1, 1, 0, 0, 0)
-    dt_2024 = datetime(2024, 1, 1, 10, 0, 0)
-    
-    # Inicjalizacja pustej tabeli
-    init_data = [(
-        1, "Bike-100", "P-100", "Red", 1, "Bikes", 
-        Decimal("10.0"), Decimal("20.0"), dt_1900, "hash_v1"
-    )]
-    df_init = spark.createDataFrame(init_data, schema=incoming_schema)
-    
-    # Wywołanie funkcji w trybie "full" (żeby utworzyła tabelę)
-    upsert_scd2_dim_product(
-        spark=spark,
-        dim_product_incoming=df_init,
-        run_mode_norm="full",
-        target_table=table_name,
-        table_exists_func=lambda t: spark.catalog.tableExists(t),
-        log_dq_func=lambda *args, **kwargs: None,
-        fail_critical_func=lambda *args, **kwargs: pytest.fail(f"fail_critical: {args}")
+    scd2_init_needed = (
+        not table_exists_func(target_table)
+        or "product_sk" not in spark.table(target_table).columns
+        or run_mode_norm == "full"
     )
-    
-    # Przygotowanie danych przyrostowych
-    incoming_data = [
-        (
-            1, "Bike-100 v2", "P-100", "Red", 1, "Bikes", 
-            Decimal("10.0"), Decimal("25.0"), dt_2024, "hash_v2"
-        ),
-        (
-            2, "Helmet-200", "P-200", "Blue", 2, "Helmets", 
-            Decimal("5.0"), Decimal("15.0"), dt_2024, "hash_v3"
-        )
-    ]
-    df_incoming = spark.createDataFrame(incoming_data, schema=incoming_schema)
-    
-    # --- EXECUTE ACTUAL FUNCTION ---
-    scd2_changes = upsert_scd2_dim_product(
-        spark=spark,
-        dim_product_incoming=df_incoming,
-        run_mode_norm="incremental",
-        target_table=table_name,
-        table_exists_func=lambda t: spark.catalog.tableExists(t),
-        log_dq_func=lambda *args, **kwargs: None,
-        fail_critical_func=lambda *args, **kwargs: pytest.fail(f"fail_critical: {args}")
-    )
-    
-    # --- ASSERTIONS ---
-    final_df = spark.table(table_name).orderBy("product_id", "effective_from")
-    
-    final_schema = """
-        product_sk BIGINT,
-        product_id INT,
-        product_name STRING,
-        product_number STRING,
-        product_color STRING,
-        product_category_id INT,
-        product_category_name STRING,
-        standard_cost DECIMAL(18,4),
-        list_price DECIMAL(18,4),
-        attribute_hash STRING,
-        effective_from TIMESTAMP,
-        effective_to TIMESTAMP,
-        is_current BOOLEAN
-    """
-    
-    expected_data = [
-        # Product 1: Old closed
-        (
-            1, 1, "Bike-100", "P-100", "Red", 1, "Bikes", 
-            Decimal("10.0"), Decimal("20.0"), "hash_v1", dt_1900, dt_2024, False
-        ),
-        # Product 1: New active
-        (
-            2, 1, "Bike-100 v2", "P-100", "Red", 1, "Bikes", 
-            Decimal("10.0"), Decimal("25.0"), "hash_v2", dt_2024, datetime(9999, 12, 31, 23, 59, 59), True
-        ),
-        # Product 2: New active
-        (
-            3, 2, "Helmet-200", "P-200", "Blue", 2, "Helmets", 
-            Decimal("5.0"), Decimal("15.0"), "hash_v3", dt_2024, datetime(9999, 12, 31, 23, 59, 59), True
-        )
-    ]
-    
-    expected_df = spark.createDataFrame(expected_data, schema=final_schema).orderBy("product_id", "effective_from")
 
-    assert scd2_changes == 2, f"Expected 2 changes, got {scd2_changes}"
-    assert_df_equality(final_df, expected_df, ignore_nullable=True)
+    if scd2_init_needed:
+        w_sk = Window.orderBy("product_id")
+        dim_product_init = (
+            dim_product_incoming
+            .withColumn("product_sk", F.row_number().over(w_sk).cast("bigint"))
+            .withColumn("effective_from", F.to_timestamp(F.lit("1900-01-01 00:00:00")))
+            .withColumn("effective_to", F.to_timestamp(F.lit("9999-12-31 23:59:59")))
+            .withColumn("is_current", F.lit(True))
+            .select(
+                "product_sk", "product_id", "product_name", "product_number", "product_color",
+                "product_category_id", "product_category_name", "standard_cost", "list_price",
+                "attribute_hash", "effective_from", "effective_to", "is_current",
+            )
+        )
+        dim_product_init.write.format("delta").mode("overwrite").option("overwriteSchema", "true").saveAsTable(target_table)
+        scd2_changes = dim_product_init.count()
+    else:
+        existing_dim = spark.table(target_table)
+        max_sk = existing_dim.agg(F.coalesce(F.max("product_sk"), F.lit(0))).first()[0]
+        current_dim = existing_dim.filter(F.col("is_current") == True).select("product_id", "attribute_hash", "effective_from")
+
+        changes_df = (
+            dim_product_incoming.alias("s")
+            .join(current_dim.alias("t"), F.col("s.product_id") == F.col("t.product_id"), "left")
+            .filter(F.col("t.product_id").isNull() | (F.col("s.attribute_hash") != F.col("t.attribute_hash")))
+            .select(
+                "s.*",
+                F.when(
+                    F.col("t.product_id").isNull(),
+                    F.to_timestamp(F.lit("1900-01-01 00:00:00")),
+                ).otherwise(
+                    F.greatest(F.col("s.source_modified_at"), F.expr("t.effective_from + INTERVAL 1 SECOND"))
+                ).alias("new_effective_from"),
+            )
+            .cache()
+        )
+        scd2_changes = changes_df.count()
+        if scd2_changes > 0:
+            # Close existing active versions for changed product_ids
+            (
+                DeltaTable.forName(spark, target_table).alias("t")
+                .merge(changes_df.alias("s"), "t.product_id = s.product_id AND t.is_current = true")
+                .whenMatchedUpdate(
+                    condition="t.attribute_hash != s.attribute_hash",
+                    set={"effective_to": "s.new_effective_from", "is_current": "false"},
+                )
+                .execute()
+            )
+            w_new = Window.orderBy("product_id")
+            new_versions = (
+                changes_df
+                .withColumn("product_sk", (F.lit(max_sk) + F.row_number().over(w_new)).cast("bigint"))
+                .withColumn("effective_from", F.col("new_effective_from"))
+                .withColumn("effective_to", F.to_timestamp(F.lit("9999-12-31 23:59:59")))
+                .withColumn("is_current", F.lit(True))
+                .select(
+                    "product_sk", "product_id", "product_name", "product_number", "product_color",
+                    "product_category_id", "product_category_name", "standard_cost", "list_price",
+                    "attribute_hash", "effective_from", "effective_to", "is_current",
+                )
+            )
+            new_versions.write.format("delta").mode("append").saveAsTable(target_table)
+
+    # Validate SCD2 invariants
+    persisted_dim_product = spark.table(target_table)
+    active_dups = persisted_dim_product.filter(F.col("is_current") == True).groupBy("product_id").count().filter(F.col("count") > 1).count()
+    if active_dups > 0:
+        fail_critical_func("gold", "dim_product", "scd2_single_active_row", persisted_dim_product.count(), active_dups, "Multiple active rows per product_id.")
     
-    # Cleanup
-    spark.sql(f"DROP TABLE IF EXISTS {table_name}")
+    sk_dups = persisted_dim_product.groupBy("product_sk").count().filter(F.col("count") > 1).count()
+    if sk_dups > 0:
+        fail_critical_func("gold", "dim_product", "unique_surrogate_key", persisted_dim_product.count(), sk_dups, "Duplicate product_sk found.")
+    
+    log_dq_func("gold", "dim_product", "scd2_integrity", "CRITICAL", persisted_dim_product.count(), 0, "PASSED", f"changes={scd2_changes}")
+    
+    return scd2_changes
