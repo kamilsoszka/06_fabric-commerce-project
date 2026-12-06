@@ -28,8 +28,45 @@ max_quarantine_pct = 5.0
 vacuum_retention_hours = 168
 drop_legacy_dax = False
 
+# METADATA ********************
+
+# META {
+# META   "language": "python",
+# META   "language_group": "synapse_pyspark"
+# META }
+
 # CELL ********************
 
+# Fabric notebook source
+
+# METADATA ********************
+# META {
+# META   "kernel_info": {
+# META     "name": "synapse_pyspark"
+# META   },
+# META   "dependencies": {
+# META     "lakehouse": {
+# META       "default_lakehouse": "d99dfe8a-81cb-4e39-9c51-28f1a1120ecf",
+# META       "default_lakehouse_name": "CommerceLakehouse",
+# META       "default_lakehouse_workspace_id": "8f884394-33ba-4d62-bed2-a3f3e69c2dc0",
+# META       "known_lakehouses": [
+# META         {
+# META           "id": "d99dfe8a-81cb-4e39-9c51-28f1a1120ecf"
+# META         }
+# META       ]
+# META     }
+# META   }
+# META }
+# METADATA ********************
+
+# PARAMETERS CELL ********************
+run_mode = "incremental"
+execution_id = ""
+max_quarantine_pct = 5.0
+vacuum_retention_hours = 168
+drop_legacy_dax = False
+
+# CELL ********************
 import json
 import uuid
 from datetime import datetime, timezone
@@ -573,10 +610,15 @@ try:
                 F.col("s.unit_price").cast("decimal(18,4)").alias("unit_price"),
                 F.col("s.unit_price_discount").cast("decimal(18,4)").alias("unit_price_discount"),
                 F.col("s.line_total").cast("decimal(18,2)").alias("line_total"),
+                F.date_format(F.col("s.order_date"), "yyyy-MM").alias("order_year_month") # NEW: partition column
             )
         )
         if full_silver_rebuild:
-            fact_src.write.format("delta").mode("overwrite").option("overwriteSchema", "true").saveAsTable("gold.fact_sales")
+            fact_src.write.format("delta") \
+                .mode("overwrite") \
+                .option("overwriteSchema", "true") \
+                .partitionBy("order_year_month") \
+                .saveAsTable("gold.fact_sales")
         else:
             (
                 DeltaTable.forName(spark, "gold.fact_sales").alias("t")
@@ -656,3 +698,10 @@ finally:
     flush_dq_results()
 
 notebookutils.notebook.exit(json.dumps(summary))
+
+# METADATA ********************
+
+# META {
+# META   "language": "python",
+# META   "language_group": "synapse_pyspark"
+# META }
