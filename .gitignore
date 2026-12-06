@@ -1,0 +1,53 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.env
+.env.*
+!.env.example
+
+# ---- PySpark / Delta local ----
+spark-warehouse/
+metastore_db/
+derby.log
+*.crc
+*.log
+
+# ---- Jupyter ----
+.ipynb_checkpoints/
+*.ipynb_checkpoints/
+
+# ---- Pytest / coverage / type-check ----
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+junit.xml
+
+# ---- Fabric / Power BI local artifacts ----
+.fabric/
+*.pbids
+*.pbix
+*.pbit
+
+# ---- IDE / OS ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- Local secrets (never commit) ----
+*.local.env
+*.secrets.json
+*.pfx
