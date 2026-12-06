@@ -4,3 +4,5 @@ role 'Category - Accessories'
 
 	tablePermission dim_product = dim_product[product_category_name] IN {"Bike Racks", "Bike Stands", "Bottles and Cages", "Cleaners", "Fenders"}
 
+	annotation PBI_Id = 635ac662cc4d4635b2bf4c17176f6c21
+

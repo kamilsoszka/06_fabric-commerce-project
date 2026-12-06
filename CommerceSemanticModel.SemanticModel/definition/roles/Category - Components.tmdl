@@ -4,3 +4,5 @@ role 'Category - Components'
 
 	tablePermission dim_product = dim_product[product_category_name] IN {"Bottom Brackets", "Brakes", "Chains", "Cranksets", "Derailleurs", "Forks", "Handlebars"}
 
+	annotation PBI_Id = 05282a20b7914a578545f89982d561e0
+
