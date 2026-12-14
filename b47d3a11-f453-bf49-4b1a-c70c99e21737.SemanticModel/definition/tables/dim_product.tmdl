@@ -1,0 +1,146 @@
+/// SCD Type 2 product dimension from gold layer.
+table dim_product
+	lineageTag: 03b96af7-6f6b-46dd-a27d-bb7f4b14032c
+	sourceLineageTag: [gold].[dim_product]
+
+	column product_sk
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 77b0b474-41f5-4326-be0d-15e6672972ac
+		sourceLineageTag: product_sk
+		summarizeBy: none
+		sourceColumn: product_sk
+
+		annotation SummarizationSetBy = Automatic
+
+	column product_id
+		dataType: int64
+		formatString: 0
+		lineageTag: 5dc008ca-592d-4222-bbbc-0bd4a3b2512d
+		sourceLineageTag: product_id
+		summarizeBy: none
+		sourceColumn: product_id
+
+		annotation SummarizationSetBy = Automatic
+
+	column product_name
+		dataType: string
+		lineageTag: 4703bc56-01e1-4070-a975-334d07a41ec6
+		sourceLineageTag: product_name
+		summarizeBy: none
+		sourceColumn: product_name
+
+		annotation SummarizationSetBy = Automatic
+
+	column product_number
+		dataType: string
+		lineageTag: df699c8b-b134-4064-8805-51488ac3e188
+		sourceLineageTag: product_number
+		summarizeBy: none
+		sourceColumn: product_number
+
+		annotation SummarizationSetBy = Automatic
+
+	column product_color
+		dataType: string
+		lineageTag: 93175fc3-8506-49b0-9859-2f40e63d4dba
+		sourceLineageTag: product_color
+		summarizeBy: none
+		sourceColumn: product_color
+
+		annotation SummarizationSetBy = Automatic
+
+	column product_category_id
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 0ababcfc-dacb-46d8-a060-fa3b5b23d5a5
+		sourceLineageTag: product_category_id
+		summarizeBy: none
+		sourceColumn: product_category_id
+
+		annotation SummarizationSetBy = Automatic
+
+	column product_category_name
+		dataType: string
+		lineageTag: 126fd0b7-d7fc-4ae9-a88b-48e5549b242f
+		sourceLineageTag: product_category_name
+		summarizeBy: none
+		sourceColumn: product_category_name
+
+		annotation SummarizationSetBy = Automatic
+
+	column standard_cost
+		dataType: decimal
+		formatString: \$#,0.00;(\$#,0.00);\$#,0.00
+		lineageTag: 6bc02716-f8c2-473d-8afb-1e2400525b7e
+		sourceLineageTag: standard_cost
+		summarizeBy: none
+		sourceColumn: standard_cost
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"currencyCulture":"en-US"}
+
+	column list_price
+		dataType: decimal
+		formatString: \$#,0.00;(\$#,0.00);\$#,0.00
+		lineageTag: e6af600c-bd13-4ad9-9560-b27919228528
+		sourceLineageTag: list_price
+		summarizeBy: none
+		sourceColumn: list_price
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"currencyCulture":"en-US"}
+
+	column attribute_hash
+		dataType: string
+		isHidden
+		lineageTag: 19779949-26ef-464b-9071-f4d64c37c712
+		sourceLineageTag: attribute_hash
+		summarizeBy: none
+		sourceColumn: attribute_hash
+
+		annotation SummarizationSetBy = Automatic
+
+	column effective_from
+		dataType: dateTime
+		isHidden
+		formatString: General Date
+		lineageTag: 1c42b845-3591-4d65-9e8f-d558f3a89def
+		sourceLineageTag: effective_from
+		summarizeBy: none
+		sourceColumn: effective_from
+
+		annotation SummarizationSetBy = Automatic
+
+	column effective_to
+		dataType: dateTime
+		isHidden
+		formatString: General Date
+		lineageTag: 5150718a-9853-49b4-8f66-fd27dd3ce8cb
+		sourceLineageTag: effective_to
+		summarizeBy: none
+		sourceColumn: effective_to
+
+		annotation SummarizationSetBy = Automatic
+
+	column is_current
+		dataType: boolean
+		formatString: """TRUE"";""TRUE"";""FALSE"""
+		lineageTag: 573bdb77-bf00-471c-aa62-0470ed525ea1
+		sourceLineageTag: is_current
+		summarizeBy: none
+		sourceColumn: is_current
+
+		annotation SummarizationSetBy = Automatic
+
+	partition dim_product = entity
+		mode: directLake
+		source
+			entityName: dim_product
+			schemaName: gold
+			expressionSource: 'DirectLake - CommerceLakehouse'
+

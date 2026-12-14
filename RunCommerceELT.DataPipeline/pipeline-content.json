@@ -76,7 +76,7 @@
           {
             "activity": "Semantic model refresh1",
             "dependencyConditions": [
-              "Succeeded"
+              "Failed"
             ]
           }
         ]
@@ -86,7 +86,7 @@
         "typeProperties": {
           "method": "POST",
           "groupId": "00000000-0000-0000-0000-000000000000",
-          "datasetId": "aad62c2e-9c5c-9bb6-4f16-eff11c381dc2",
+          "datasetId": "b47d3a11-f453-bf49-4b1a-c70c99e21737",
           "commitMode": "Transactional",
           "waitOnCompletion": true,
           "operationType": "SemanticModelRefresh"

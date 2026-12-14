@@ -7,12 +7,12 @@
   "parentAppId": "3f89631e-6b81-af5d-474b-028ed361bc84",
   "elementReferences": [
     {
-      "elementId": "46bad6b2-920b-4cde-8237-a58c4f087145",
-      "itemType": "Report",
-      "itemLogicalId": "1b3f55e7-ddc8-bd16-4f03-7e138f9d2626"
+      "elementId": "b705e0f2-0d28-43a2-96a8-162913ad1eb0"
     },
     {
-      "elementId": "b705e0f2-0d28-43a2-96a8-162913ad1eb0"
+      "elementId": "676ff2fd-df3f-4448-ab2a-fb3b65b11e4a",
+      "itemType": "Report",
+      "itemLogicalId": "cc469926-b57e-b14e-4767-3409dac2b0e8"
     }
   ]
 }

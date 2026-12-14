@@ -1,0 +1,40 @@
+/// Customer master dimension from gold layer.
+table dim_customer
+	lineageTag: e7c1182a-6af8-4868-8afb-644ff916340f
+	sourceLineageTag: [gold].[dim_customer]
+
+	column customer_id
+		dataType: int64
+		formatString: 0
+		lineageTag: b0a91919-7c74-431d-89ae-7bacea3e5487
+		sourceLineageTag: customer_id
+		summarizeBy: none
+		sourceColumn: customer_id
+
+		annotation SummarizationSetBy = Automatic
+
+	column customer_name
+		dataType: string
+		lineageTag: 9e230ee8-f8ff-4655-b532-aefcd579e664
+		sourceLineageTag: customer_name
+		summarizeBy: none
+		sourceColumn: customer_name
+
+		annotation SummarizationSetBy = Automatic
+
+	column company_name
+		dataType: string
+		lineageTag: 361213bc-dc28-4924-86a0-0f9b0016c70a
+		sourceLineageTag: company_name
+		summarizeBy: none
+		sourceColumn: company_name
+
+		annotation SummarizationSetBy = Automatic
+
+	partition dim_customer = entity
+		mode: directLake
+		source
+			entityName: dim_customer
+			schemaName: gold
+			expressionSource: 'DirectLake - CommerceLakehouse'
+

@@ -1,0 +1,22 @@
+relationship Customer_Sales
+	fromColumn: fact_sales.customer_id
+	toColumn: dim_customer.customer_id
+
+relationship Product_Sales
+	fromColumn: fact_sales.product_sk
+	toColumn: dim_product.product_sk
+
+relationship OrderDate_Sales
+	fromColumn: fact_sales.order_date_key
+	toColumn: dim_date.date_key
+
+relationship DueDate_Sales
+	isActive: false
+	fromColumn: fact_sales.due_date_key
+	toColumn: dim_date.date_key
+
+relationship ShipDate_Sales
+	isActive: false
+	fromColumn: fact_sales.ship_date_key
+	toColumn: dim_date.date_key
+

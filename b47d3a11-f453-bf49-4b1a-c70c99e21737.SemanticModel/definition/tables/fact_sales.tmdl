@@ -1,0 +1,152 @@
+/// Sales order line fact table from gold layer.
+table fact_sales
+	lineageTag: a9f73405-d056-4274-b70e-c9217808254f
+	sourceLineageTag: [gold].[fact_sales]
+
+	column sales_order_detail_id
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 81018534-8474-4ee1-ac67-e2ea96711e48
+		sourceLineageTag: sales_order_detail_id
+		summarizeBy: none
+		sourceColumn: sales_order_detail_id
+
+		annotation SummarizationSetBy = Automatic
+
+	column sales_order_id
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 8bea25d7-9a4e-4779-bc6a-5af2cd97e6a9
+		sourceLineageTag: sales_order_id
+		summarizeBy: none
+		sourceColumn: sales_order_id
+
+		annotation SummarizationSetBy = Automatic
+
+	column order_date_key
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 7bae4fe4-e204-4a93-9caa-6b399ffcfd92
+		sourceLineageTag: order_date_key
+		summarizeBy: none
+		sourceColumn: order_date_key
+
+		annotation SummarizationSetBy = Automatic
+
+	column due_date_key
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 95749dda-16d6-4ebe-bd24-fdc1434ddaa6
+		sourceLineageTag: due_date_key
+		summarizeBy: none
+		sourceColumn: due_date_key
+
+		annotation SummarizationSetBy = Automatic
+
+	column ship_date_key
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: c9603ea0-e91f-44cf-8f1a-64b0fb6848fe
+		sourceLineageTag: ship_date_key
+		summarizeBy: none
+		sourceColumn: ship_date_key
+
+		annotation SummarizationSetBy = Automatic
+
+	column customer_id
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: e237c5e2-3dd8-4c4b-aec8-47d720e8c0aa
+		sourceLineageTag: customer_id
+		summarizeBy: none
+		sourceColumn: customer_id
+
+		annotation SummarizationSetBy = Automatic
+
+	column product_id
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 635bacd7-c2a3-4d98-9064-e8c44f972550
+		sourceLineageTag: product_id
+		summarizeBy: none
+		sourceColumn: product_id
+
+		annotation SummarizationSetBy = Automatic
+
+	column product_sk
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: d65cc44d-211e-4919-9d21-a45cc403e308
+		sourceLineageTag: product_sk
+		summarizeBy: none
+		sourceColumn: product_sk
+
+		annotation SummarizationSetBy = Automatic
+
+	column order_status
+		dataType: int64
+		formatString: 0
+		lineageTag: 78d235d5-130c-4d26-9807-376256af243e
+		sourceLineageTag: order_status
+		summarizeBy: none
+		sourceColumn: order_status
+
+		annotation SummarizationSetBy = Automatic
+
+	column order_quantity
+		dataType: int64
+		formatString: #,0
+		lineageTag: 7743f9e7-d11f-460f-9ccc-841834ca21fd
+		sourceLineageTag: order_quantity
+		summarizeBy: sum
+		sourceColumn: order_quantity
+
+		annotation SummarizationSetBy = Automatic
+
+	column unit_price
+		dataType: decimal
+		formatString: \$#,0.00;(\$#,0.00);\$#,0.00
+		lineageTag: 8b944f3c-d892-4c8a-9e5f-3cc319ba65f9
+		sourceLineageTag: unit_price
+		summarizeBy: none
+		sourceColumn: unit_price
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"currencyCulture":"en-US"}
+
+	column unit_price_discount
+		dataType: decimal
+		formatString: 0.0%
+		lineageTag: 78edd433-b200-4c27-863f-2df597054794
+		sourceLineageTag: unit_price_discount
+		summarizeBy: none
+		sourceColumn: unit_price_discount
+
+		annotation SummarizationSetBy = Automatic
+
+	column line_total
+		dataType: double
+		formatString: \$#,0.00;(\$#,0.00);\$#,0.00
+		lineageTag: 37a6dbba-a7a8-4ace-bac7-7052fd7466c3
+		sourceLineageTag: line_total
+		summarizeBy: sum
+		sourceColumn: line_total
+
+		annotation SummarizationSetBy = Automatic
+
+	partition fact_sales = entity
+		mode: directLake
+		source
+			entityName: fact_sales
+			schemaName: gold
+			expressionSource: 'DirectLake - CommerceLakehouse'
+

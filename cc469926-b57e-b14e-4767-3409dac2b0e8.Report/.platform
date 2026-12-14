@@ -1,0 +1,12 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "Report",
+    "displayName": "CommerceSalesReport",
+    "description": "5-page Direct Lake PBIR analytics report over CommerceSemanticModel"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "cc469926-b57e-b14e-4767-3409dac2b0e8"
+  }
+}
