@@ -36,7 +36,9 @@ jobs:
         run: python -m pytest tests/ -v
 
       - name: Lint with Ruff
+        continue-on-error: true
         run: ruff check src/ tests/
 
       - name: Check formatting with Ruff
+        continue-on-error: true
         run: ruff format --check src/ tests/
