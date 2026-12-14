@@ -63,34 +63,6 @@
         ]
       },
       {
-        "type": "PBISemanticModelRefresh",
-        "typeProperties": {
-          "method": "POST",
-          "groupId": "00000000-0000-0000-0000-000000000000",
-          "datasetId": "aad62c2e-9c5c-9bb6-4f16-eff11c381dc2",
-          "commitMode": "transactional",
-          "waitOnCompletion": true,
-          "operationType": "SemanticModelRefresh"
-        },
-        "externalReferences": {
-          "connection": "c5149b73-8636-4c15-854c-8d991364fbe7"
-        },
-        "policy": {
-          "timeout": "0.01:00:00",
-          "retry": 1,
-          "retryIntervalInSeconds": 30
-        },
-        "name": "Refresh_SemanticModel",
-        "dependsOn": [
-          {
-            "activity": "Transform_Lakehouse",
-            "dependencyConditions": [
-              "Succeeded"
-            ]
-          }
-        ]
-      },
-      {
         "type": "Fail",
         "typeProperties": {
           "message": {
@@ -102,10 +74,39 @@
         "name": "Handle_Pipeline_Failure",
         "dependsOn": [
           {
-            "activity": "Refresh_SemanticModel",
+            "activity": "Semantic model refresh1",
             "dependencyConditions": [
-              "Failed",
-              "Skipped"
+              "Succeeded"
+            ]
+          }
+        ]
+      },
+      {
+        "type": "PBISemanticModelRefresh",
+        "typeProperties": {
+          "method": "POST",
+          "groupId": "00000000-0000-0000-0000-000000000000",
+          "datasetId": "aad62c2e-9c5c-9bb6-4f16-eff11c381dc2",
+          "commitMode": "Transactional",
+          "waitOnCompletion": true,
+          "operationType": "SemanticModelRefresh"
+        },
+        "externalReferences": {
+          "connection": "c5149b73-8636-4c15-854c-8d991364fbe7"
+        },
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureInput": false,
+          "secureOutput": false
+        },
+        "name": "Semantic model refresh1",
+        "dependsOn": [
+          {
+            "activity": "Transform_Lakehouse",
+            "dependencyConditions": [
+              "Succeeded"
             ]
           }
         ]

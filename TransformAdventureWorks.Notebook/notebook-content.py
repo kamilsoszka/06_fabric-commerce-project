@@ -20,21 +20,6 @@
 # META   }
 # META }
 
-# PARAMETERS CELL ********************
-
-run_mode = "incremental"
-execution_id = ""
-max_quarantine_pct = 5.0
-vacuum_retention_hours = 168
-drop_legacy_dax = False
-
-# METADATA ********************
-
-# META {
-# META   "language": "python",
-# META   "language_group": "synapse_pyspark"
-# META }
-
 # CELL ********************
 
 # Fabric notebook source
@@ -68,6 +53,8 @@ drop_legacy_dax = False
 
 # CELL ********************
 import json
+import os
+import sys
 import uuid
 from datetime import datetime, timezone
 from delta.tables import DeltaTable
@@ -77,6 +64,18 @@ from pyspark.sql.window import Window
 # Enable V-Order and optimized Delta writes for Direct Lake performance
 spark.conf.set("spark.sql.parquet.vorder.enabled", "true")
 spark.conf.set("spark.microsoft.delta.optimizeWrite.enabled", "true")
+
+# Load unit-tested SCD2 transformation from Lakehouse Files/src
+SRC_ROOT = "/lakehouse/default/Files"
+if os.path.exists(os.path.join(SRC_ROOT, "src", "transformations.py")):
+    if SRC_ROOT not in sys.path:
+        sys.path.insert(0, SRC_ROOT)
+else:
+    raise FileNotFoundError(
+        "Upload src/ (__init__.py, transformations.py) to CommerceLakehouse/Files/src/ before running this notebook."
+    )
+
+from src.transformations import upsert_scd2_dim_product
 
 run_id = execution_id.strip() if isinstance(execution_id, str) and execution_id.strip() else str(uuid.uuid4())
 run_mode_norm = str(run_mode).strip().lower()
@@ -234,7 +233,7 @@ try:
         )
     log_dq("gold", "dim_customer", "dimension_merge", "CRITICAL", dim_customer_src.count(), 0, "PASSED")
 
-    # SCD Type 2 for gold.dim_product
+    # SCD Type 2 incoming stream for gold.dim_product
     dim_product_incoming = (
         products.alias("p")
         .join(categories.alias("pc"), F.col("p.ProductCategoryID") == F.col("pc.ProductCategoryID"), "left")
@@ -267,84 +266,17 @@ try:
         )
     )
 
-    scd2_init_needed = (
-        not table_exists("gold.dim_product")
-        or "product_sk" not in spark.table("gold.dim_product").columns
-        or run_mode_norm == "full"
+    # SCD Type 2 for gold.dim_product (logic in src/transformations.py, unit-tested in CI)
+    scd2_changes = upsert_scd2_dim_product(
+        spark=spark,
+        dim_product_incoming=dim_product_incoming,
+        run_mode_norm=run_mode_norm,
+        target_table="gold.dim_product",
+        table_exists_func=table_exists,
+        log_dq_func=log_dq,
+        fail_critical_func=fail_critical,
     )
-
-    if scd2_init_needed:
-        w_sk = Window.orderBy("product_id")
-        dim_product_init = (
-            dim_product_incoming
-            .withColumn("product_sk", F.row_number().over(w_sk).cast("bigint"))
-            .withColumn("effective_from", F.to_timestamp(F.lit("1900-01-01 00:00:00")))
-            .withColumn("effective_to", F.to_timestamp(F.lit("9999-12-31 23:59:59")))
-            .withColumn("is_current", F.lit(True))
-            .select(
-                "product_sk", "product_id", "product_name", "product_number", "product_color",
-                "product_category_id", "product_category_name", "standard_cost", "list_price",
-                "attribute_hash", "effective_from", "effective_to", "is_current",
-            )
-        )
-        dim_product_init.write.format("delta").mode("overwrite").option("overwriteSchema", "true").saveAsTable("gold.dim_product")
-        scd2_changes = dim_product_init.count()
-    else:
-        existing_dim = spark.table("gold.dim_product")
-        max_sk = existing_dim.agg(F.coalesce(F.max("product_sk"), F.lit(0))).first()[0]
-        current_dim = existing_dim.filter(F.col("is_current") == True).select("product_id", "attribute_hash", "effective_from")
-
-        changes_df = (
-            dim_product_incoming.alias("s")
-            .join(current_dim.alias("t"), F.col("s.product_id") == F.col("t.product_id"), "left")
-            .filter(F.col("t.product_id").isNull() | (F.col("s.attribute_hash") != F.col("t.attribute_hash")))
-            .select(
-                "s.*",
-                F.when(
-                    F.col("t.product_id").isNull(),
-                    F.to_timestamp(F.lit("1900-01-01 00:00:00")),
-                ).otherwise(
-                    F.greatest(F.col("s.source_modified_at"), F.expr("t.effective_from + INTERVAL 1 SECOND"))
-                ).alias("new_effective_from"),
-            )
-            .cache()
-        )
-        scd2_changes = changes_df.count()
-        if scd2_changes > 0:
-            # Close existing active versions for changed product_ids
-            (
-                DeltaTable.forName(spark, "gold.dim_product").alias("t")
-                .merge(changes_df.alias("s"), "t.product_id = s.product_id AND t.is_current = true")
-                .whenMatchedUpdate(
-                    condition="t.attribute_hash != s.attribute_hash",
-                    set={"effective_to": "s.new_effective_from", "is_current": "false"},
-                )
-                .execute()
-            )
-            w_new = Window.orderBy("product_id")
-            new_versions = (
-                changes_df
-                .withColumn("product_sk", (F.lit(max_sk) + F.row_number().over(w_new)).cast("bigint"))
-                .withColumn("effective_from", F.col("new_effective_from"))
-                .withColumn("effective_to", F.to_timestamp(F.lit("9999-12-31 23:59:59")))
-                .withColumn("is_current", F.lit(True))
-                .select(
-                    "product_sk", "product_id", "product_name", "product_number", "product_color",
-                    "product_category_id", "product_category_name", "standard_cost", "list_price",
-                    "attribute_hash", "effective_from", "effective_to", "is_current",
-                )
-            )
-            new_versions.write.format("delta").mode("append").saveAsTable("gold.dim_product")
-
-    # Validate SCD2 invariants
     persisted_dim_product = spark.table("gold.dim_product")
-    active_dups = persisted_dim_product.filter(F.col("is_current") == True).groupBy("product_id").count().filter(F.col("count") > 1).count()
-    if active_dups > 0:
-        fail_critical("gold", "dim_product", "scd2_single_active_row", persisted_dim_product.count(), active_dups, "Multiple active rows per product_id.")
-    sk_dups = persisted_dim_product.groupBy("product_sk").count().filter(F.col("count") > 1).count()
-    if sk_dups > 0:
-        fail_critical("gold", "dim_product", "unique_surrogate_key", persisted_dim_product.count(), sk_dups, "Duplicate product_sk found.")
-    log_dq("gold", "dim_product", "scd2_integrity", "CRITICAL", persisted_dim_product.count(), 0, "PASSED", f"changes={scd2_changes}")
 
     # ------------------------------------------------------------
     # 3. Incremental selection for Silver & Fact Sales
@@ -583,7 +515,6 @@ try:
     )
     dim_date_src.write.format("delta").mode("overwrite").option("overwriteSchema", "true").saveAsTable("gold.dim_date")
 
-    # Build Fact Sales using point-in-time SCD2 lookup to gold.dim_product
     silver_for_fact = persisted_silver if full_silver_rebuild else valid_silver
     if (full_silver_rebuild or merged_silver_count > 0) and silver_for_fact is not None:
         dim_prod_scd2 = spark.table("gold.dim_product").select("product_sk", "product_id", "effective_from", "effective_to", "is_current")
@@ -610,7 +541,7 @@ try:
                 F.col("s.unit_price").cast("decimal(18,4)").alias("unit_price"),
                 F.col("s.unit_price_discount").cast("decimal(18,4)").alias("unit_price_discount"),
                 F.col("s.line_total").cast("decimal(18,2)").alias("line_total"),
-                F.date_format(F.col("s.order_date"), "yyyy-MM").alias("order_year_month") # NEW: partition column
+                F.date_format(F.col("s.order_date"), "yyyy-MM").alias("order_year_month"),
             )
         )
         if full_silver_rebuild:
